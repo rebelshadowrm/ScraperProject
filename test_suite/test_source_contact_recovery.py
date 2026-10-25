@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 from bs4 import BeautifulSoup
 from common.softball_contacts import cloudflare_email, pg_contact_facts, pg_division_facts, usssa_contact_facts, connect_event_contact_facts
 
@@ -19,6 +20,17 @@ class SourceContactRecoveryTests(unittest.TestCase):
         self.assertEqual(connect_event_contact_facts(soup, url, **expected), {'directorName': 'Synthetic Director', 'contactEmail': 'event@example.test'})
         self.assertEqual(connect_event_contact_facts(soup, url, **{**expected, 'expected_title': 'Other Tournament'}), {})
         self.assertEqual(connect_event_contact_facts(soup, url, **{**expected, 'start_date': '2027-11-06'}), {})
+        from scrapers.alliance_fastpitch_scraper import AllianceFastpitchScraper
+        scraper = AllianceFastpitchScraper()
+        source = url + '#alliance-event=42'
+        scraper._listing_rows = {source: {'event_name': '<a>2026 Scenic City Fall</a>',
+            'dates': 'Nov 6 - Nov 8, 2026', 'age_divisions': '14u', 'state': 'TN', 'city': 'Chattanooga', 'event_type': 'Qualifier'}}
+        with patch('scrapers.alliance_fastpitch_scraper.fetch_listing', return_value=str(soup)) as fetch:
+            row = scraper.extract_event_details(source)
+        self.assertEqual(row['Email'], 'event@example.test')
+        self.assertEqual(scraper.source_details[source]['directorName'], 'Synthetic Director')
+        self.assertEqual(scraper.source_details[source]['source_event_type'], 'Qualifier')
+        fetch.assert_called_once_with(url)
     def test_public_cloudflare_rendering_is_decoded_without_guessing(self):
         email = 'director@example.test'
         encoded = bytes([37] + [byte ^ 37 for byte in email.encode()]).hex()

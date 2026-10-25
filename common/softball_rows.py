@@ -100,6 +100,8 @@ def make_row(*,title,start,end,url,state,city='',divisions=(),locations=(),
     extra_locations=['; '.join(str(value) for value in place.values() if value is not None) for place in locations]
     row['More-information-and-additional-tournament-locations']='\n\n'.join(
         [text for text in [notes,*raw_labels,*extra_locations] if text])
+    from common.softball_fields import export_fields
+    row, _ = export_fields(row, {'divisions': list(divisions)})
     valid,error=validate_event_data(row)
     if not valid:raise SourceEventIncomplete(error)
     return row

@@ -18,6 +18,18 @@ TC_API=f'https://{TC_HOST}/callAPI.php?e=1'
 TC_HEADERS={'Content-Type':'application/json','X-Requested-With':'XMLHttpRequest','Accept':'application/json','Referer':TC_LISTING}
 
 
+def event_facts(event):
+    """Retain published optional fields, including zero, without guessing labels."""
+    fields = ('eventid', 'providerid', 'sportid', 'eventtypeid', 'ngb_affiliation', 'name',
+        'startdate', 'enddate', 'modified', 'pricinglabel', 'divisionlabel', 'eventtype',
+        'eventtypetype', 'eventtypetypeabbr', 'eventtypetypedescription', 'qualifier',
+        'deadline', 'registration_deadline', 'disableregistration', 'lockregistration',
+        'gameguarantee', 'hotel', 'hotellink', 'scheduleurl', 'website',
+        'gate_fee_daily_adult', 'gate_fee_daily_senior', 'gate_fee_pass_adult', 'gate_fee_pass_senior',
+        'processing_fee', 'early_discount_amount', 'early_discount_deadline', 'late_fee_amount', 'late_fee_deadline')
+    return {key: event[key] for key in fields if key in event}
+
+
 def tc_identity(url):
     parts=urlsplit(url)
     if (parts.scheme!='https' or parts.netloc!=TC_HOST or parts.username or parts.password
@@ -109,7 +121,7 @@ def extract_current(scraper,url):
     provider=payload.get('provider') or {}
     scraper.source_details=getattr(scraper,'source_details',{})
     scraper.source_details[url]=dict(backend='tournamentconnect',source_event_id=key,
-        event={key:event.get(key) for key in ('eventid','providerid','sportid','eventtypeid','ngb_affiliation','name','startdate','enddate','modified','pricinglabel','divisionlabel')},
+        event=event_facts(event), source_event_type=event.get('eventtype'),
         divisions=divisions,locations=locations,description=rich,
         data_gaps=['Public View Details opens a modal; #tc-event is the scraper reference and API eventid retrieves it independently']
             +([] if locations else ['Facilities not published in the independent source event response']))

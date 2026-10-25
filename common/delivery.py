@@ -163,6 +163,9 @@ class DeliveryStore:
                     "source_url": entry.get("url", ""), "operation": "withdraw" if withdrawn else "upsert",
                     "fields": row, "source_details": {**(raw.get("source_details") or {}), **(entry.get("source_details") or {})},
                 }
+                if sport == 'softball':
+                    from common.softball_fields import export_fields
+                    body['fields'], body['source_details'] = export_fields(row, body['source_details'])
                 try:
                     revision = payload_revision(body)
                 except (ValueError, TypeError):

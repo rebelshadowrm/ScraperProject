@@ -101,4 +101,8 @@ class PGSoftballScraper(SoftballScaffoldScraper):
         division_facts = pg_division_facts(soup, url)
         if division_facts:
             self.source_details[url]['divisions'][0].update(division_facts)
+            if not row.get('Age-groups.1') and len(division_facts.get('age_groups', [])) == 1:
+                row['Age-groups.1'] = division_facts['age_groups'][0]
+        from common.softball_fields import export_fields
+        row, self.source_details[url] = export_fields(row, self.source_details[url])
         return row

@@ -50,6 +50,22 @@ class TournamentConnectTests(unittest.TestCase):
         self.assertEqual(row['Venue'],'Deaconess Sports Park')
         self.assertEqual(row['Email'],'pgfsuperselectevents@gmail.com')
         self.assertTrue(any(' B' in item['label'] for item in scraper.source_details[url]['divisions']))
+        self.assertEqual(row['Competition-level.1'], 'A')
+
+    def test_optional_source_codes_deadlines_and_zero_fees_are_retained(self):
+        payload=copy.deepcopy(SAMPLES['first'])
+        payload['event'].update(eventtype='Tournament', eventtypetype=None, qualifier=2,
+            registration_deadline='10/24/2026', gate_fee_daily_adult=0,
+            hotellink='https://example.test/hotels')
+        scraper=PGFScraper();url=TC_LISTING+'#tc-event=5203'
+        with patch('common.softball_tournamentconnect.fetch_listing',return_value=json.dumps(payload)):
+            scraper.extract_event_details(url)
+        details=scraper.source_details[url]
+        self.assertEqual(details['event']['qualifier'],2)
+        self.assertEqual(details['event']['gate_fee_daily_adult'],0)
+        self.assertEqual(details['event']['registration_deadline'],'10/24/2026')
+        self.assertIsNone(details['event']['eventtypetype'])
+        self.assertEqual(details['source_event_type'],'Tournament')
 
     def test_missing_optional_facilities_does_not_invent_a_venue(self):
         scraper=PGFScraper();url=TC_LISTING+'#tc-event=3390'

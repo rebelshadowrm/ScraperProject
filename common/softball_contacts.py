@@ -79,3 +79,39 @@ def connect_event_contact_facts(soup, url, *, expected_title, start_date):
         return {}
     return {'directorName': '; '.join(a.get_text(' ', strip=True) for a in links),
             'contactEmail': links[0]['href'][7:]}
+
+
+def alliance_external_contact_facts(soup, url, *, expected_title, start_date):
+    """Only observed event contact blocks with matching explicit source dates."""
+    facts = connect_event_contact_facts(soup, url, expected_title=expected_title, start_date=start_date)
+    if facts:
+        return facts
+    parts = urlsplit(url)
+    if parts.hostname == 'softball.exposureevents.com' and re.match(r'^/[1-9]\d*/', parts.path):
+        dates = soup.select_one('[itemprop="startDate"][content]')
+        if not dates or dates['content'][:10] != start_date[:10]:
+            return {}
+        heading = next((h for h in soup.select('h2') if h.get_text(strip=True) == 'Contact'), None)
+        person = heading.find_next_sibling(attrs={'itemprop': 'performer'}) if heading else None
+        if not person:
+            return {}
+        name, phone = person.select_one('[itemprop="name"]'), person.select_one('[itemprop="telephone"]')
+        email = cloudflare_email(person.select_one('[data-cfemail]'))
+        return {key: value for key, value in dict(tournamentContactName=name.get_text(' ', strip=True) if name else '',
+            contactEmail=email, contactPhone=phone.get_text(' ', strip=True) if phone else '').items() if value}
+    if parts.hostname == 'www.triplecrownfastpitch.com' and parts.path == '/events/ronald-mcdonald-session-2':
+        from scrapers.triplecrown_scraper import _parse_month_day_range
+        from datetime import datetime
+        rows = {n.get_text(strip=True): n.parent for n in soup.select('.text-row > .item-title')}
+        dates = rows.get('Dates:')
+        if not dates:
+            return {}
+        start, _ = _parse_month_day_range(dates.get_text(' ', strip=True).removeprefix('Dates:').strip())
+        if not start or datetime.strptime(start, '%m/%d/%Y').date().isoformat() != start_date[:10]:
+            return {}
+        contact = rows.get('Contact:')
+        link = contact.select_one('a[href^="mailto:"]') if contact else None
+        if not link:
+            return {}
+        return {'contactEmail': link['href'][7:]}
+    return {}

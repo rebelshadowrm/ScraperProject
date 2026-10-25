@@ -1,10 +1,27 @@
 import unittest
 from unittest.mock import patch
 from bs4 import BeautifulSoup
-from common.softball_contacts import cloudflare_email, pg_contact_facts, pg_division_facts, usssa_contact_facts, connect_event_contact_facts
+from common.softball_contacts import cloudflare_email, pg_contact_facts, pg_division_facts, usssa_contact_facts, connect_event_contact_facts, alliance_external_contact_facts
 
 
 class SourceContactRecoveryTests(unittest.TestCase):
+    def test_alliance_external_contacts_use_event_blocks_and_matching_dates(self):
+        email = 'event@example.test'
+        encoded = bytes([37] + [byte ^ 37 for byte in email.encode()]).hex()
+        soup = BeautifulSoup(f'''<meta itemprop="startDate" content="2026-10-24T04:00:00">
+            <h2>Contact</h2><div itemprop="performer"><div itemprop="name">Synthetic Contact</div>
+            <div itemprop="telephone">818-555-0100</div><span data-cfemail="{encoded}"></span></div>
+            <footer>Unrelated contact</footer>''', 'html.parser')
+        args = dict(expected_title='Synthetic event', start_date='2026-10-24')
+        url = 'https://softball.exposureevents.com/42/synthetic-event'
+        self.assertEqual(alliance_external_contact_facts(soup, url, **args), {
+            'tournamentContactName': 'Synthetic Contact', 'contactEmail': email, 'contactPhone': '818-555-0100'})
+        self.assertEqual(alliance_external_contact_facts(soup, url, **{**args, 'start_date': '2027-10-24'}), {})
+        tc = BeautifulSoup('''<div class="text-row"><div class="item-title">Dates:</div><div>October 23-25, 2026</div></div>
+            <div class="text-row"><div class="item-title">Contact:</div><a href="mailto:event@example.test">Contact</a></div>
+            <footer><a href="mailto:unrelated@example.test">Other</a></footer>''', 'html.parser')
+        self.assertEqual(alliance_external_contact_facts(tc, 'https://www.triplecrownfastpitch.com/events/ronald-mcdonald-session-2',
+            expected_title='Ronald McDonald Session 2', start_date='2026-10-23'), {'contactEmail': email})
     def test_usssa_general_contact_does_not_become_a_director(self):
         soup = BeautifulSoup('<div class="_winfo"><div class="_text">For this event, please contact:</div><h3>Synthetic Contact</h3></div>', 'html.parser')
         self.assertEqual(usssa_contact_facts(soup), {'tournamentContactName': 'Synthetic Contact'})

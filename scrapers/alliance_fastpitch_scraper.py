@@ -104,14 +104,16 @@ class AllianceFastpitchScraper(SoftballScaffoldScraper):
                     collection_basis='Published Alliance national tournament proxy row',
                     data_gaps=['Fees, contact, registration status and venue addresses not supplied by the national listing; external layout unverified'])
                 organizer = {}
-                if parsed.hostname == 'www.connectsportsevents.com' and re.fullmatch(r'/scenic-city-fall-20\d{2}/', parsed.path):
+                if ((parsed.hostname == 'www.connectsportsevents.com' and re.fullmatch(r'/scenic-city-fall-20\d{2}/', parsed.path))
+                        or parsed.hostname == 'softball.exposureevents.com'
+                        or (parsed.hostname == 'www.triplecrownfastpitch.com' and parsed.path == '/events/ronald-mcdonald-session-2')):
                     from datetime import datetime
-                    from common.softball_contacts import connect_event_contact_facts
-                    facts = connect_event_contact_facts(BeautifulSoup(fetch_listing(public), 'html.parser'), public,
+                    from common.softball_contacts import alliance_external_contact_facts
+                    facts = alliance_external_contact_facts(BeautifulSoup(fetch_listing(public), 'html.parser'), public,
                         expected_title=title, start_date=datetime.strptime(start, '%m/%d/%Y').date().isoformat())
                     if facts:
-                        self.source_details[url]['directorName'] = facts['directorName']
-                        organizer = dict(name=facts['directorName'], email=facts['contactEmail'])
+                        self.source_details[url].update({key: value for key, value in facts.items() if key in ('directorName', 'tournamentContactName')})
+                        organizer = dict(name=facts.get('directorName') or facts.get('tournamentContactName', ''), email=facts.get('contactEmail', ''), phone=facts.get('contactPhone', ''))
                 return make_row(title=title,start=start,end=end,url=public,state=listing.get('state',''),city=listing.get('city',''),
                     divisions=[division],organizer=organizer,notes='Source event host: '+str(listing.get('event_host',''))+'\nSource event type: '+str(listing.get('event_type','')))
             raise SoftballNotReady('Alliance external detail host/layout has not been verified: '+public)

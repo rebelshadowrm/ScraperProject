@@ -1,9 +1,24 @@
 import unittest
 from bs4 import BeautifulSoup
-from common.softball_contacts import cloudflare_email, pg_contact_facts, pg_division_facts
+from common.softball_contacts import cloudflare_email, pg_contact_facts, pg_division_facts, usssa_contact_facts, connect_event_contact_facts
 
 
 class SourceContactRecoveryTests(unittest.TestCase):
+    def test_usssa_general_contact_does_not_become_a_director(self):
+        soup = BeautifulSoup('<div class="_winfo"><div class="_text">For this event, please contact:</div><h3>Synthetic Contact</h3></div>', 'html.parser')
+        self.assertEqual(usssa_contact_facts(soup), {'tournamentContactName': 'Synthetic Contact'})
+        soup.select_one('._text').string = 'Tournament Director'
+        self.assertEqual(usssa_contact_facts(soup)['directorName'], 'Synthetic Contact')
+
+    def test_connect_contact_requires_matching_event_and_source_date(self):
+        soup = BeautifulSoup('''<div class="section-heading"><h1>2026 Scenic City Fall Softball Tournament</h1></div>
+            <h5>DATES</h5><p>Friday, November 6 to Sunday, November 8, 2026</p>
+            <h5>Tournament Directors</h5><p><a href="mailto:event@example.test">Synthetic Director</a></p>''', 'html.parser')
+        url = 'https://www.connectsportsevents.com/scenic-city-fall-2026/'
+        expected = dict(expected_title='2026 Scenic City Fall', start_date='2026-11-06')
+        self.assertEqual(connect_event_contact_facts(soup, url, **expected), {'directorName': 'Synthetic Director', 'contactEmail': 'event@example.test'})
+        self.assertEqual(connect_event_contact_facts(soup, url, **{**expected, 'expected_title': 'Other Tournament'}), {})
+        self.assertEqual(connect_event_contact_facts(soup, url, **{**expected, 'start_date': '2027-11-06'}), {})
     def test_public_cloudflare_rendering_is_decoded_without_guessing(self):
         email = 'director@example.test'
         encoded = bytes([37] + [byte ^ 37 for byte in email.encode()]).hex()

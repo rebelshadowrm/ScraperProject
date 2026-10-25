@@ -115,6 +115,8 @@ class USSSAFastpitchScraper(SoftballScaffoldScraper):
             source_fields=fields,
             source_event_id=data['event_id'],schema_registration_url=event.get('offers',{}).get('url'),
             data_gaps=['Date/schema and visible registration routes need cross-sport consistency review before production'])
+        from common.softball_contacts import usssa_contact_facts
+        self.source_details[url].update(usssa_contact_facts(soup))
         if event.get('description'):
             self.source_details[url]['description']=description(event['description'],base_url=url)
         return make_row(title=event['name'],start=event.get('startDate'),end=event.get('endDate'),url=url,

@@ -100,7 +100,7 @@ class AllianceFastpitchScraper(SoftballScaffoldScraper):
                 division={'label':listing.get('age_divisions','')}
                 self.source_details=getattr(self,'source_details',{})
                 self.source_details[url]=dict(source_id=self.get_event_identity(url),source_url=self.DISCOVERY_URL,
-                    public_url=public,source_dates=date_label,divisions=[division],source_organization=listing.get('event_host'),
+                    public_url=public,source_dates=date_label,divisions=[division],source_organization=listing.get('event_host'),source_event_type=listing.get('event_type'),
                     collection_basis='Published Alliance national tournament proxy row',
                     data_gaps=['Fees, contact, registration status and venue addresses not supplied by the national listing; external layout unverified'])
                 return make_row(title=title,start=start,end=end,url=public,state=listing.get('state',''),city=listing.get('city',''),

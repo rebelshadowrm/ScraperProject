@@ -42,3 +42,40 @@ def pg_division_facts(soup, url):
             from common.age_groups import age_tokens
             return dict(age_groups=age_tokens(match[1]), competition_class=match[2] or '', classification_source_label=label)
     return {}
+
+
+def usssa_contact_facts(soup):
+    """The ordinary 'please contact' block does not establish a director role."""
+    block = soup.select_one('div._winfo')
+    if not block:
+        return {}
+    name = block.select_one('h3')
+    facts = {'tournamentContactName': name.get_text(' ', strip=True)} if name else {}
+    label = block.select_one('._text')
+    if name and label and re.search(r'\b(?:tournament|event) director\b', label.get_text(' ', strip=True), re.I):
+        facts['directorName'] = name.get_text(' ', strip=True)
+    return facts
+
+
+def connect_event_contact_facts(soup, url, *, expected_title, start_date):
+    """Verify the observed Scenic City event header/dates before using its block."""
+    from datetime import date
+    parts = urlsplit(url)
+    if parts.hostname != 'www.connectsportsevents.com' or not re.fullmatch(r'/scenic-city-fall-20\d{2}/', parts.path):
+        return {}
+    title = soup.select_one('.section-heading h1')
+    words = lambda value: set(re.findall(r'[a-z0-9]+', value.lower()))
+    if not title or not words(expected_title).issubset(words(title.get_text(' ', strip=True))):
+        return {}
+    dates = next((h.find_next_sibling('p') for h in soup.select('h5') if h.get_text(strip=True) == 'DATES'), None)
+    start = date.fromisoformat(start_date[:10])
+    label = dates.get_text(' ', strip=True) if dates else ''
+    if not re.search(rf'\b{start:%B}\s+{start.day}\b', label) or str(start.year) not in label:
+        return {}
+    heading = next((h for h in soup.select('h5') if h.get_text(strip=True) == 'Tournament Directors'), None)
+    block = heading.find_next_sibling('p') if heading else None
+    links = block.select('a[href^="mailto:"]') if block else []
+    if not links:
+        return {}
+    return {'directorName': '; '.join(a.get_text(' ', strip=True) for a in links),
+            'contactEmail': links[0]['href'][7:]}

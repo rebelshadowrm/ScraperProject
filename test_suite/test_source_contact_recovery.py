@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 from bs4 import BeautifulSoup
-from common.softball_contacts import cloudflare_email, pg_contact_facts, pg_division_facts, usssa_contact_facts, connect_event_contact_facts, alliance_external_contact_facts
+from common.softball_contacts import fasa_director_facts, usssa_event_contact_facts, cloudflare_email, pg_contact_facts, pg_division_facts, usssa_contact_facts, connect_event_contact_facts, alliance_external_contact_facts
 
 
 class SourceContactRecoveryTests(unittest.TestCase):
@@ -22,11 +22,31 @@ class SourceContactRecoveryTests(unittest.TestCase):
             <footer><a href="mailto:unrelated@example.test">Other</a></footer>''', 'html.parser')
         self.assertEqual(alliance_external_contact_facts(tc, 'https://www.triplecrownfastpitch.com/events/ronald-mcdonald-session-2',
             expected_title='Ronald McDonald Session 2', start_date='2026-10-23'), {'contactEmail': email})
+    def test_fasa_explicit_paragraph_role_only(self):
+        soup = BeautifulSoup('<p>TOURNAMENT DIRECTOR</p><p>Synthetic Director</p><p>281-555-0100</p>', 'html.parser')
+        self.assertEqual(fasa_director_facts(soup), {'directorName': 'Synthetic Director'})
+        self.assertEqual(fasa_director_facts(BeautifulSoup('<p>Contact Synthetic Director</p>', 'html.parser')), {})
+
     def test_usssa_general_contact_does_not_become_a_director(self):
         soup = BeautifulSoup('<div class="_winfo"><div class="_text">For this event, please contact:</div><h3>Synthetic Contact</h3></div>', 'html.parser')
         self.assertEqual(usssa_contact_facts(soup), {'tournamentContactName': 'Synthetic Contact'})
         soup.select_one('._text').string = 'Tournament Director'
         self.assertEqual(usssa_contact_facts(soup)['directorName'], 'Synthetic Contact')
+
+    def test_usssa_explicit_event_role_is_distinct_from_division_and_host(self):
+        payload = {'eventID': 42, 'info': {'eventName': 'Synthetic Cup', 'startDate': 'Nov 01, 2026',
+            'eventDirectorName': 'Event Director', 'eventDirectorEmail': 'event@example.test', 'hostName': 'General Host'},
+            'divisionDirectors': [{'division_id': 1, 'name': 'Division Director', 'DirType': 'Division'}]}
+        args = dict(event_id=42, expected_title='Synthetic Cup', start_date='2026-11-01')
+        facts = usssa_event_contact_facts(payload, **args)
+        self.assertEqual(facts['directorName'], 'Event Director')
+        self.assertEqual(facts['usssa_event_contact']['divisionDirectors'][0]['name'], 'Division Director')
+        payload['info']['eventDirectorName'] = ''
+        self.assertNotIn('directorName', usssa_event_contact_facts(payload, **args))
+        with self.assertRaisesRegex(ValueError, 'mismatch'):
+            usssa_event_contact_facts(payload, **{**args, 'event_id': 43})
+        with self.assertRaisesRegex(ValueError, 'mismatch'):
+            usssa_event_contact_facts(payload, **{**args, 'start_date': '2027-11-01'})
 
     def test_connect_contact_requires_matching_event_and_source_date(self):
         soup = BeautifulSoup('''<div class="section-heading"><h1>2026 Scenic City Fall Softball Tournament</h1></div>
@@ -37,6 +57,10 @@ class SourceContactRecoveryTests(unittest.TestCase):
         self.assertEqual(connect_event_contact_facts(soup, url, **expected), {'directorName': 'Synthetic Director', 'contactEmail': 'event@example.test'})
         self.assertEqual(connect_event_contact_facts(soup, url, **{**expected, 'expected_title': 'Other Tournament'}), {})
         self.assertEqual(connect_event_contact_facts(soup, url, **{**expected, 'start_date': '2027-11-06'}), {})
+        ray = str(soup).replace('2026 Scenic City Fall Softball Tournament', '2026 Ray Seymour Invitational').replace('Tournament Directors', 'Tournament Director(s)')
+        self.assertEqual(connect_event_contact_facts(BeautifulSoup(ray, 'html.parser'),
+            'https://www.connectsportsevents.com/ray-seymour-invitational-2026/',
+            expected_title='2026 Ray Seymour Invitational', start_date='2026-11-06')['directorName'], 'Synthetic Director')
         from scrapers.alliance_fastpitch_scraper import AllianceFastpitchScraper
         scraper = AllianceFastpitchScraper()
         source = url + '#alliance-event=42'

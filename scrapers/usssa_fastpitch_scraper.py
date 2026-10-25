@@ -117,11 +117,24 @@ class USSSAFastpitchScraper(SoftballScaffoldScraper):
             data_gaps=['Date/schema and visible registration routes need cross-sport consistency review before production'])
         from common.softball_contacts import usssa_contact_facts
         self.source_details[url].update(usssa_contact_facts(soup))
+        # Dedicated event roles come from the public Directors / Contacts contract.
+        # A failed enrichment must not discard otherwise valid divisions/fees.
+        from common.softball_contacts import usssa_event_contact_facts
+        try:
+            contacts = json.loads(fetch_listing('https://v10.usssa.com/api/?action=eventDashboard',
+                content_type='json', method='POST', data={'gdSport': '16', 'eventID': data['event_id'], 'divisionID': '0'}))
+            self.source_details[url].update(usssa_event_contact_facts(contacts,
+                event_id=data['event_id'], expected_title=event['name'], start_date=event['startDate']))
+        except Exception as error:
+            self.source_details[url]['data_gaps'].append('Event director read failed: '+type(error).__name__+': '+str(error)[:200])
         if event.get('description'):
             self.source_details[url]['description']=description(event['description'],base_url=url)
+        role = self.source_details[url].get('usssa_event_contact', {})
         return make_row(title=event['name'],start=event.get('startDate'),end=event.get('endDate'),url=url,
             state=venues[0]['state'],city=venues[0]['city'],locations=venues,divisions=mapped_divisions,
-            organizer=dict(name=text('h3'),email=public_email,phone=phone['href'][4:] if phone else ''),
+            organizer=dict(name=text('h3') or self.source_details[url].get('directorName', ''),
+                email=public_email or (role.get('eventDirectorEmail') if not text('h3') or text('h3') == role.get('eventDirectorName') else ''),
+                phone=phone['href'][4:] if phone else (role.get('eventDirectorPhone') if not text('h3') or text('h3') == role.get('eventDirectorName') else '')),
             guaranteed_games=next(iter(games)) if len(games)==1 else '',
             notes='Division labels and source registration inconsistency retained in source details'
                 + ('\n\nSchool divisions retained without invented U ages: '+ '; '.join(division['label']+': '+division['fee_label'] for division in divisions if not division.get('age')) if len(mapped_divisions)!=len(divisions) else ''))

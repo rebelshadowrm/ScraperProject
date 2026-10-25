@@ -71,7 +71,8 @@ class FASAScraper(SoftballScaffoldScraper):
         contact = {key: cell.get_text(' ',strip=True) for key,cell in contact_cells.items()}
         email_soup = BeautifulSoup(str(contact_cells['E-Mail Address']), 'html.parser')
         contact['emails'] = _extract_emails(email_soup)
-        return dict(source_id=identity,source_url=url,sport='softball',title=title,
+        from common.softball_contacts import fasa_director_facts
+        return dict(**fasa_director_facts(BeautifulSoup(str(fields['Format']), 'html.parser')),source_id=identity,source_url=url,sport='softball',title=title,
                     cancelled=title.upper().startswith('CANCELLED'),
                     start=values['Start Date'],end=values['End Date'],
                     age_labels=values['Age Groups'],fee_label=values['Cost'],

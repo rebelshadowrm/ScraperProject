@@ -70,13 +70,36 @@ class SoftballDetailCycleTests(unittest.TestCase):
         with patch('scrapers.usssa_fastpitch_scraper.fetch_listing',side_effect=[SAMPLES['usssa_detail'],SAMPLES['usssa_divisions']]) as fetch:
             url='https://txfastpitch.usssa.com/event/c-classhalloween-spook-outmvp/'
             row=scraper.extract_event_details(url)
-        self.assertEqual(fetch.call_count,2)
+        self.assertEqual(fetch.call_count,3)
         self.assertEqual(fetch.call_args.kwargs['method'],'POST')
-        self.assertEqual(fetch.call_args.kwargs['data']['action'],'fetch_event_divisions_ajax')
+        self.assertEqual(fetch.call_args_list[1].kwargs['data']['action'],'fetch_event_divisions_ajax')
         self.assertEqual([row[f'Age-groups.{i}'] for i in [1,2,3]],['8u','10u','12u'])
         self.assertEqual([row[f'Entry-fee.{i}'] for i in [1,2,3]],['185','185','185'])
         self.assertIn('/baseball/',scraper.source_details[url]['schema_registration_url'])
         self.assertEqual(row['State-FullName'],'Texas')
+
+    def test_usssa_director_read_preserves_fees_and_uses_matching_identity(self):
+        from bs4 import BeautifulSoup
+        from common.softball_structured import sports_events
+        from datetime import datetime
+        soup=BeautifulSoup(SAMPLES['usssa_detail'],'html.parser');event=sports_events(soup)[0]
+        contacts={'eventID':soup.select_one('#event_current_id')['value'],'info':{'eventName':event['name'],
+            'startDate':datetime.fromisoformat(event['startDate'][:10]).strftime('%b %d, %Y'),
+            'eventDirectorName':'Synthetic Director'}}
+        scraper=softball_registry()['usssa_fastpitch']()
+        with patch('scrapers.usssa_fastpitch_scraper.fetch_listing',side_effect=[SAMPLES['usssa_detail'],SAMPLES['usssa_divisions'],json.dumps(contacts)]) as fetch:
+            url='https://txfastpitch.usssa.com/event/c-classhalloween-spook-outmvp/'
+            row=scraper.extract_event_details(url)
+        self.assertEqual(fetch.call_count,3)
+        self.assertEqual(fetch.call_args.kwargs['method'],'POST')
+        self.assertEqual(fetch.call_args_list[1].kwargs['data']['action'],'fetch_event_divisions_ajax')
+        self.assertEqual([row[f'Age-groups.{i}'] for i in [1,2,3]],['8u','10u','12u'])
+        self.assertEqual([row[f'Entry-fee.{i}'] for i in [1,2,3]],['185','185','185'])
+        self.assertIn('/baseball/',scraper.source_details[url]['schema_registration_url'])
+        self.assertEqual(row['State-FullName'],'Texas')
+
+        self.assertEqual(scraper.source_details[url]['directorName'],'Synthetic Director')
+        self.assertEqual(fetch.call_args.kwargs['data']['gdSport'],'16')
 
     def test_usfa_distinct_and_uniform_fee_contracts(self):
         for identity in ['USFA46019','USFA46020']:

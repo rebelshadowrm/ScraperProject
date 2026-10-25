@@ -1,4 +1,4 @@
-"""National entrypoints for the permission-controlled existing softball adapters."""
+"""National entrypoints for the operator-enabled existing softball adapters."""
 import time
 from urllib.parse import urlsplit, urljoin
 

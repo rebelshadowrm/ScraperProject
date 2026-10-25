@@ -56,25 +56,37 @@ class ExistingNationalTests(unittest.TestCase):
         guard.start()
         self.addCleanup(guard.stop)
 
-    def test_operator_config_distinguishes_disable_enable_and_actual_authorization(self):
+    def test_operator_config_requires_only_boolean_enable_switch(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / 'provider.json'
             with patch.dict(os.environ, {'SCRAPER_PROVIDER_CONFIG': str(path),
                 'SCRAPER_NCS_FASTPITCH_PERMISSION_FILE': ''}):
                 for settings, kind in [({'enabled': False}, 'locally_disabled'),
-                                       ({'enabled': True}, 'authorization_required')]:
+                                       ({'enabled': 'yes'}, 'configuration_invalid')]:
                     path.write_text(json.dumps({'version': 1, 'providers': {'ncs_fastpitch': settings}}))
                     with self.assertRaises(ProviderAccessError) as result:
                         require_access('ncs_fastpitch')
                     self.assertEqual(result.exception.kind, kind)
-                settings = {'enabled': True, 'authorization': {'acquisition': True,
-                    'redistribution': True, 'reference': 'unit-test-only declaration; no live authority'}}
+                settings = {'enabled': True}
                 path.write_text(json.dumps({'version': 1, 'providers': {'ncs_fastpitch': settings}}))
                 self.assertTrue(require_access('ncs_fastpitch')['enabled'])
                 path.write_text('invalid JSON')
                 with self.assertRaises(ProviderAccessError) as result:
                     require_access('ncs_fastpitch')
                 self.assertEqual(result.exception.kind, 'configuration_invalid')
+
+    def test_obsolete_permission_files_cannot_enable_an_integration(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            unrelated = root / 'unrelated.json'
+            unrelated.write_text('{}')
+            with patch.dict(os.environ, {'SCRAPER_PROVIDER_CONFIG': str(root / 'absent.json'),
+                    'SCRAPER_NCS_FASTPITCH_PERMISSION_FILE': str(unrelated),
+                    'SCRAPER_TOPGUN_FASTPITCH_PERMISSION_FILE': str(unrelated)}):
+                for provider in ('ncs_fastpitch', 'topgun_sports'):
+                    with self.assertRaises(ProviderAccessError) as result:
+                        require_access(provider)
+                    self.assertEqual(result.exception.kind, 'locally_disabled')
 
     def test_national_registry_and_gates_do_not_start_network_or_browser(self):
         self.assertIn('ncs_fastpitch', NATIONAL_STRATEGIES)
@@ -87,8 +99,8 @@ class ExistingNationalTests(unittest.TestCase):
                     registry={'ncs_fastpitch': NCSFastpitchScraper, 'topgun_sports': TopGunFastpitchScraper},
                     driver_factory=lambda: self.fail('Blocked collector started browser'), state_codes=['TX'])
             for provider in result['providers'].values():
-                self.assertEqual(provider['status'], 'blocked')
-                self.assertEqual(provider['restriction_kind'], 'authorization_required')
+                self.assertEqual(provider['status'], 'disabled')
+                self.assertEqual(provider['restriction_kind'], 'locally_disabled')
                 self.assertEqual(provider['transport']['network_requests'], 0)
 
     def test_real_parsers_acquire_export_restart_and_keep_provider_failures_independent(self):
@@ -96,7 +108,11 @@ class ExistingNationalTests(unittest.TestCase):
             root = Path(temp)
             driver = FixtureBrowser()
             registry = {'ncs_fastpitch': NCSFastpitchScraper, 'topgun_sports': TopGunFastpitchScraper}
-            with patch.object(NCSFastpitchScraper, 'require_permission'), patch.object(TopGunFastpitchScraper, 'require_permission'), \
+            config = root / 'providers.json'
+            config.write_text(json.dumps({'version': 1, 'providers': {
+                'ncs_fastpitch': {'enabled': True}, 'topgun_sports': {'enabled': True}}}))
+            with patch.dict(os.environ, {'SCRAPER_PROVIDER_CONFIG': str(config),
+                    'SCRAPER_NCS_FASTPITCH_PERMISSION_FILE': '', 'SCRAPER_TOPGUN_FASTPITCH_PERMISSION_FILE': ''}), \
                     source_transport(fixture_fetch):
                 result = acquire(run_dir=root / 'run1', ledger=root / 'events.json', registry=registry,
                     state_codes=['CA', 'TX'], driver_factory=lambda: driver)

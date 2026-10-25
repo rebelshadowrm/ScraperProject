@@ -1,106 +1,98 @@
 # NCS Fastpitch and Top Gun Sports operation
 
-Both providers have national runner strategies. Their default source access is
-locally blocked pending actual acquisition and redistribution authorization.
-Top Gun Sports (`topgun_sports`, TopGunFastpitchScraper) is independent of
-Tagup/Top Gun Events (`topgun_events`, TopGunEventsScraper).
+Both providers have national runner strategies. Top Gun Sports (`topgun_sports`,
+TopGunFastpitchScraper) is separate from Tagup/Top Gun Events (`topgun_events`,
+TopGunEventsScraper). The application has only an integration enable/disable
+switch; it does not manage provider grants or business approvals.
 
-## Persistent access configuration
+## Integration settings
 
 Copy `provider-access.example.json` to ignored `provider-access.local.json` in the
-repository root, or set `SCRAPER_PROVIDER_CONFIG` to an absolute JSON path in the
-scheduled task account environment. The file is read without interactive prompts.
-Record a real provider grant before enabling a provider. For example, the shape
-of an enabled entry is:
+repository root, or set `SCRAPER_PROVIDER_CONFIG` to its absolute path in the task
+account environment. The historical filename is retained for compatibility.
+Each provider has a single boolean setting:
 
 ```json
 {
   "version": 1,
   "providers": {
-    "ncs_fastpitch": {
-      "enabled": true,
-      "authorization": {
-        "acquisition": true,
-        "redistribution": true,
-        "reference": "REPLACE with the actual existing grant reference"
-      }
-    },
+    "ncs_fastpitch": {"enabled": true},
     "topgun_sports": {"enabled": false}
   }
 }
 ```
 
-The reference identifies actual authorization retained by the operator; this
-example is not a grant. An enabled flag alone is rejected. Do not store credentials
-in this file or invent permission documents. Explicit disabled entries override
-legacy settings. Existing `SCRAPER_NCS_FASTPITCH_PERMISSION_FILE` and
-`SCRAPER_TOPGUN_FASTPITCH_PERMISSION_FILE` remain supported for providers without a
-JSON entry and must reference an existing nonempty written grant readable by the
-task account. No recurring confirmation, expiry timer or interactive approval is
-introduced. References are not emitted into run logs or website payloads.
+Missing entries default to disabled. The distributed example disables both.
+There are no authorization declarations, grant references, permission files,
+temporary approvals or prompts. The old `SCRAPER_NCS_FASTPITCH_PERMISSION_FILE`
+and `SCRAPER_TOPGUN_FASTPITCH_PERMISSION_FILE` variables are ignored. Existing
+authorization objects in older JSON files are ignored as well. Configuration is
+read during operation, so integrations can be disabled without clearing state.
+Enabling collection expresses configuration only, not a conclusion about policy.
 
-Run `.venv/Scripts/python.exe scripts/check_softball_access.py` to inspect effective
-settings with zero network requests. Local outcomes are `locally_disabled`,
-`authorization_required` and `configuration_invalid`. A remote HTTP 401/403 is
-reported separately with its actual status. Browser layout/challenge/timeout
-failures do not establish an HTTP status. Neither provider needs a new login/API
-credential. Top Gun retains its existing published client request parameter.
+Run `.venv/Scripts/python.exe scripts/check_softball_access.py` to inspect settings
+without network calls. Local outcomes are `locally_disabled` and
+`configuration_invalid`; enabled providers report `operator_enabled` without a
+live-access claim. Actual HTTP 401/403 failures remain separately reported. No
+login/API credential is introduced. Source failure never acknowledges delivery.
 
-The initial source evidence recorded an all-other-bots robots disallow for Top
-Gun Sports and NCS terms restricting copying/redistribution without written
-consent. These are separate restrictions from local code and HTTP authentication.
-Authorization must cover automated acquisition and the intended redistribution,
-including an applicable robots exception for Top Gun. No current access success
-is implied by an enabled configuration or a successful fixture replay.
+## Provider policy issues for the project owner
+
+These concerns affect live acquisition and republication of source data. They
+are documented issues for the project owner, not an application approval flow.
+
+- NCS [robots.txt](https://playncs.com/robots.txt) generally disallows `/admin`,
+  rather than the event routes. Its [terms](https://playncs.com/terms-of-use),
+  Copyright and Licenses / License sections, restrict copying, redistribution
+  and commercial use without written consent. This is site-wide and also affects
+  the existing baseball collection; no softball-only restriction was established.
+- Top Gun Sports [robots.txt](https://topgunstats.com/robots.txt) has
+  `User-agent: *` / `Disallow: /`, with named Google crawler exceptions. This covers
+  both sports and their identical shared API paths. It is a crawling directive,
+  not evidence of an HTTP 403, authentication failure or separate softball API.
+
+The policy audit fetched all three documents successfully on 2026-10-25. Policies
+and any applicable existing agreements must be considered by the project owner.
+Keep affected integrations disabled where access is restricted. Do not bypass
+HTTP denials, impersonate an allowed crawler or weaken response validation.
+Continue independent offline extraction, date and export development using saved
+responses. A successful fixture does not establish current source availability.
 
 ## NCS season dates
 
-For missing years, infer the October–September season from the pinned collection
-date. October–December use the season start year; January–September use start+1.
-December–January ranges cross calendar years. Explicit source years always win;
-explicit provider season metadata wins over an operator season and collection
-date. The adapter accepts verified `provider_season` metadata, or explicit
-`data-season-start-year` / `meta[name=ncs-season]` source fields if published.
-Those optional metadata selectors are fixture-supported, not certified live NCS
-layouts. Freeform tournament title years are not season metadata.
+For missing years, infer the October-September season from the pinned collection
+date. October-December use the season start year; January-September use start+1.
+December-January ranges cross years. Explicit source years win; explicit provider
+season metadata wins over an operator season and the collection date. Verified
+`provider_season` metadata and optional explicit `data-season-start-year` /
+`meta[name=ncs-season]` fields are supported; the latter selectors are covered by
+fixtures and have not been verified on live NCS pages. Title years are not seasons.
 
-For historical work, optionally set `SCRAPER_NCS_FASTPITCH_SEASON_YEAR` to the season
-start year or consecutive pair (`2026` or `2026-2027`). The deprecated
-`SCRAPER_NCS_FASTPITCH_ASSUMED_YEAR` remains an explicit calendar-year compatibility
-override; remove it for ordinary automatic collection. Source season metadata and
-the new season override take precedence over that legacy setting. Date resolution
-metadata retains basis, collection date, season and inferred endpoint years.
-Expired dates are not rolled forward to make events eligible.
+Historical runs may use `SCRAPER_NCS_FASTPITCH_SEASON_YEAR` (`2026` or `2026-2027`).
+Remove the deprecated `SCRAPER_NCS_FASTPITCH_ASSUMED_YEAR` setting for ordinary
+automatic collection; it remains a calendar-year compatibility override. Date
+resolution metadata records inference and basis. Expired events are not rolled
+forward to make them eligible.
 
-## Bounded collection and recovery
+## Bounded collection and verification
 
-After authorization and offline checks, run an isolated bounded check:
+When live access is appropriate, use isolated state for a bounded check:
 
 ```powershell
 .venv/Scripts/python.exe scripts/acquire_softball_national.py --providers ncs_fastpitch topgun_sports --states TX --run-dir Tests/access-check/source --ledger Tests/access-check/events.json --max-requests 8 --browser-navigation-limit 20 --max-listing-pages 2 --browser-seconds 120
 ```
 
-Use a new run directory on retries with the same ledger and captures retained.
-Successful event checkpoints skip fresh unchanged details; changed discovery facts
-and failed attempts refresh independently of output receipts. Each state/provider
-has an independent outcome. NCS owns/closes one browser with a 20-second page load
-timeout, a navigation/deadline budget and bounded pagination. Top Gun reuses one
-filter/feed cache per instance, with at most eight reads and no hidden HTTP retries;
-common HTTP transport enforces response byte/time limits. Next runs retry failures.
-The daily process also has its existing outer owned-process deadline. Source
-manifest counts distinguish HTTP reads, browser navigations and accepted/held rows.
-Both strategies retain explicit coverage limitations until authorized live
-acceptance. Permission configuration does not activate scheduled tasks or delivery.
+Retries use a new run directory and the same ledger. Successful checkpoints skip
+unchanged fresh details; changed sources and failed attempts refresh independently
+of output receipts. State/provider failures remain independent. NCS has bounded
+browser navigation, page-load timeouts, pagination and captures. Top Gun uses a
+shared feed cache, bounded reads and response byte/time limits without hidden
+HTTP retries. Neither configuration nor acquisition activates scheduled delivery.
 
-NCS retains published divisions, fees, venues, contact, classification and page
-registration actions; it does not manufacture a direct URL for a JavaScript action.
-Top Gun retains SportID=2 and numeric TournamentID, original type labels, fees
-(including numeric zero), contact and venue data. Unsupported competition classes
-remain in JSON. The 56-column Excel contract and baseball adapters are unchanged.
-Diamond's existing contact-name director fallback and structured class ingestion
-apply; no new provider-specific ingestion format is required.
-
-Reproduce offline checks:
+The 56-column Excel contract and baseball adapters remain unchanged. Source
+classes, fee pairs (including zero), contacts, venues and page registration actions
+are retained without invented URLs. Diamond's contact-name director fallback and
+structured metadata contracts apply.
 
 ```powershell
 .venv/Scripts/python.exe -m unittest test_suite.test_ncs_season test_suite.test_existing_softball_national test_suite.test_softball_acquisition

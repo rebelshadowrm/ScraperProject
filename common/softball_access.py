@@ -1,11 +1,10 @@
-"""Persistent operator access declarations; never evidence of remote HTTP status."""
+"""Provider enable/disable settings, independent of website access and policy."""
 import json
 import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-LEGACY = {'ncs_fastpitch': 'SCRAPER_NCS_FASTPITCH_PERMISSION_FILE',
-          'topgun_sports': 'SCRAPER_TOPGUN_FASTPITCH_PERMISSION_FILE'}
+PROVIDERS = ('ncs_fastpitch', 'topgun_sports')
 
 
 class ProviderAccessError(RuntimeError):
@@ -15,10 +14,10 @@ class ProviderAccessError(RuntimeError):
 
 
 def require_access(provider):
-    """Read each call so scheduled runs respect persistent operator changes.
+    """Check the integration switch; do not manage business authorization.
 
-    A declaration references actual authorization; enabled alone grants nothing.
-    Legacy written records remain supported without migration or repeated prompts.
+    Keep the existing config path for compatibility. Permission-file environment
+    variables and old authorization objects are no longer read or required.
     """
     path = Path(os.environ.get('SCRAPER_PROVIDER_CONFIG') or ROOT / 'provider-access.local.json')
     try:
@@ -31,20 +30,11 @@ def require_access(provider):
                 raise ValueError('Provider enabled must be boolean')
             if not settings['enabled']:
                 raise ProviderAccessError('locally_disabled', f'{provider}: disabled in operator provider configuration; no HTTP attempted')
-            authorization = settings.get('authorization') or {}
-            if (not isinstance(authorization, dict) or authorization.get('acquisition') is not True
-                    or authorization.get('redistribution') is not True
-                    or not isinstance(authorization.get('reference'), str) or not authorization['reference'].strip()):
-                raise ProviderAccessError('authorization_required', f'{provider}: enabled locally but acquisition and redistribution authorization is not recorded; '
-                    'supply authorization.acquisition=true, redistribution=true and a reference to the actual provider grant; enabled is not permission')
-            return settings
-        legacy = os.environ.get(LEGACY[provider])
-        if legacy and Path(legacy).is_file() and Path(legacy).read_text(encoding='utf-8-sig').strip():
-            return {'enabled': True, 'authorization_basis': 'legacy_written_record'}
+            return {'enabled': True}
     except ProviderAccessError:
         raise
     except (OSError, ValueError, TypeError) as exc:
         raise ProviderAccessError('configuration_invalid', f'{provider}: invalid provider access configuration ({type(exc).__name__}); no HTTP attempted') from exc
-    raise ProviderAccessError('authorization_required', f'{provider}: local written acquisition/redistribution authorization gate; no HTTP attempted. '
-        f'Configure {path.name} (or SCRAPER_PROVIDER_CONFIG) with enabled and an actual authorization reference, '
-        f'or retain {LEGACY[provider]} pointing to the existing written grant. No remote 403 or authentication failure was observed.')
+    raise ProviderAccessError('locally_disabled', f'{provider}: integration disabled by default; no HTTP attempted. '
+        f'Set providers.{provider}.enabled in {path.name} (or SCRAPER_PROVIDER_CONFIG). '
+        'Website policy concerns are documented separately; no permission file or authorization declaration is required by this application.')

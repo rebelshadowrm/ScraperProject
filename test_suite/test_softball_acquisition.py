@@ -49,7 +49,7 @@ class SoftballTests(unittest.TestCase):
     def test_permission_gate_and_default_discovery(self):
         from common.prompt_utils import get_scraper_classes
         with patch.dict("os.environ", {}, clear=True):
-            with self.assertRaisesRegex(RuntimeError, "written"):
+            with self.assertRaisesRegex(RuntimeError, "disabled"):
                 NCSFastpitchScraper.require_permission()
         self.assertNotIn(NCSFastpitchScraper, get_scraper_classes())
         self.assertNotIn(TopGunFastpitchScraper, get_scraper_classes())

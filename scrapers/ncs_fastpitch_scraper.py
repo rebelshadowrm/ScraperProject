@@ -1,4 +1,4 @@
-"""NCS fastpitch using the existing browser adapter; permission-gated rollout."""
+"""NCS fastpitch using the existing browser adapter and provider enable switch."""
 import os
 import re
 from datetime import datetime, timezone
@@ -19,8 +19,8 @@ class NCSFastpitchScraper(NCSScraper):
     LOCATIONS_SOURCE = "dynamic"
     DYNAMIC_LOCATIONS = True
     BATCH_DELAY_SECONDS = 5
-    BLOCKER = 'Operator authorization required; national browser strategy available, live coverage unverified'
-    COVERAGE_LIMITATIONS = ['NCS browser pagination and date metadata require authorized live acceptance']
+    BLOCKER = 'Disabled by default; national browser strategy available, live coverage unverified; see provider policy notes'
+    COVERAGE_LIMITATIONS = ['NCS browser pagination and date metadata require live validation']
 
     def __init__(self, *, assumed_year=None, season_year=None, collected_on=None):
         self._source_pages = {}
@@ -47,6 +47,7 @@ class NCSFastpitchScraper(NCSScraper):
 
     @staticmethod
     def require_permission():
+        """Compatibility hook: checks only the integration enable switch."""
         from common.softball_access import require_access
         return require_access('ncs_fastpitch')
 

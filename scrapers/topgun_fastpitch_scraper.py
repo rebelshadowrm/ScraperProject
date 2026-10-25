@@ -1,4 +1,4 @@
-"""Reuse TopGun's structured parser only after recorded provider permission."""
+"""Reuse TopGun's structured parser behind the provider enable switch."""
 import re
 import json
 from urllib.parse import urlencode
@@ -12,8 +12,8 @@ class TopGunFastpitchScraper(TopGunScraper):
     SCRAPER_NAME = "TopGunFastpitch"
     SPORT = "softball"
     ENABLED_BY_DEFAULT = False
-    BLOCKER = 'Operator authorization required; national shared-feed strategy available, live coverage unverified'
-    COVERAGE_LIMITATIONS = ['Top Gun Sports shared feed and state coverage require authorized live acceptance']
+    BLOCKER = 'Disabled by default; national shared-feed strategy available, live coverage unverified; see provider policy notes'
+    COVERAGE_LIMITATIONS = ['Top Gun Sports shared feed and state coverage require live validation']
 
     def __init__(self):
         super().__init__()
@@ -29,6 +29,7 @@ class TopGunFastpitchScraper(TopGunScraper):
 
     @staticmethod
     def require_permission():
+        """Compatibility hook: checks only the integration enable switch."""
         from common.softball_access import require_access
         return require_access('topgun_sports')
 

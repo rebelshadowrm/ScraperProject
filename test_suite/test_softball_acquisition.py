@@ -160,11 +160,13 @@ class SoftballTests(unittest.TestCase):
             NCSFastpitchScraper()._preserve_base_query_params(
                 "/fastpitch/Events?page=2&countryState=US-AZ", "https://playncs.com/fastpitch/Events?countryState=US-TX")
 
-    def test_missing_year_cannot_invent_fastpitch_season_dates(self):
+    def test_missing_year_uses_collection_season_without_guessing_from_title(self):
         soup = BeautifulSoup('<hgroup><h1 class="mv-sm">2027 Season Classic</h1>'
                              '<h3 class="inline-block m0">Oct 17-18</h3></hgroup>', "html.parser")
-        with self.assertRaisesRegex(ValueError, "explicit year"):
-            NCSFastpitchScraper()._parse_details_page(soup)
+        from datetime import date
+        scraper = NCSFastpitchScraper(collected_on=date(2026, 10, 25))
+        self.assertEqual(scraper._parse_details_page(soup)[1:], ('Oct 17 2026', 'Oct 18 2026'))
+        self.assertTrue(scraper._date_resolution['inferred'])
 
     def test_full_shared_pipeline_preserves_fees_contacts_and_all_venues_without_excel(self):
         scraper = NCSFastpitchScraper()

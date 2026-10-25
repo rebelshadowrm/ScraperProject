@@ -1,7 +1,7 @@
 """Reuse TopGun's structured parser only after recorded provider permission."""
-import os
 import re
-from pathlib import Path
+import json
+from urllib.parse import urlencode
 from urllib.parse import parse_qs, urlsplit
 
 from scrapers.topgun_scraper import TopGunScraper, _safe_json_loads
@@ -12,21 +12,39 @@ class TopGunFastpitchScraper(TopGunScraper):
     SCRAPER_NAME = "TopGunFastpitch"
     SPORT = "softball"
     ENABLED_BY_DEFAULT = False
+    BLOCKER = 'Operator authorization required; national shared-feed strategy available, live coverage unverified'
+    COVERAGE_LIMITATIONS = ['Top Gun Sports shared feed and state coverage require authorized live acceptance']
 
     def __init__(self):
         super().__init__()
+        # The common softball transport has its own explicit request budget;
+        # avoid hidden adapter retries affecting that count. Next run retries
+        # failed reads through the existing acquisition recovery path.
+        self.session.close()
+        import requests
+        self.session = requests.Session()
         self.source_details = {}
+        self.discovery_revisions = {}
+        self.request_count = 0
 
     @staticmethod
     def require_permission():
-        path = os.environ.get("SCRAPER_TOPGUN_FASTPITCH_PERMISSION_FILE")
-        if not path or not Path(path).is_file() or not Path(path).read_text(encoding="utf-8").strip():
-            raise RuntimeError("TopGun fastpitch is blocked by robots policy; record provider permission for "
-                               "acquisition/redistribution in SCRAPER_TOPGUN_FASTPITCH_PERMISSION_FILE")
+        from common.softball_access import require_access
+        return require_access('topgun_sports')
+
+    def get_discovery_revision(self, url):
+        return self.discovery_revisions.get(url)
 
     def _get(self, url, params=None):
         self.require_permission()
-        return super()._get(url, params)
+        if self.request_count >= 8:
+            raise RuntimeError('Top Gun Sports eight-request provider budget exhausted')
+        self.request_count += 1
+        # Preserve the existing published client protocol, using the common
+        # bounded/captured read transport. No new credential is introduced.
+        from common.softball_scaffold import fetch_listing
+        return json.loads(fetch_listing(url + '?' + urlencode(dict(params or {}, api_key=self.api_key)),
+            content_type='json', session=self.session, headers={'Accept': 'application/json'}))
 
     def get_dynamic_locations(self):
         self.require_permission()
@@ -37,7 +55,12 @@ class TopGunFastpitchScraper(TopGunScraper):
         self.require_permission()
         if parse_qs(urlsplit(base_url).query).get("sport") != ["2"]:
             raise ValueError("TopGun fastpitch requires the observed SportID=2 filter")
-        return super().collect_event_links(driver, base_url, **kwargs)
+        links = super().collect_event_links(driver, base_url, **kwargs)
+        from common.sport import payload_revision
+        for url in links:
+            self.get_event_identity(url)
+            self.discovery_revisions[url] = payload_revision(self.tournaments_by_url[url])
+        return links
 
     def collect_discovery_sample(self,driver,base_url,*,max_events=2):
         if not 1<=max_events<=3:raise ValueError('TopGun sample is limited to 1..3 events')
@@ -74,6 +97,47 @@ class TopGunFastpitchScraper(TopGunScraper):
             self.tournaments_by_url[url]=record
         if not record or str(record.get("SportID")) != "2":
             raise ValueError("TopGun fastpitch source record has the wrong sport")
-        self.source_details[url] = {"divisions": _safe_json_loads(record.get("TFeeObj")) or [],
-                                    "locations": _safe_json_loads(record.get("TComplexArr")) or []}
-        return super().extract_event_details(url, driver, **kwargs)
+        raw_divisions = _safe_json_loads(record.get('TFeeObj')) or []
+        divisions = []
+        from common.age_groups import age_tokens
+        for item in raw_divisions:
+            for label in item.get('AgeGroups') or []:
+                match = re.fullmatch(r'\d{1,2}U\s*(Open|A|AA|AAA|B|C|Rec|Gold)', str(label), re.I)
+                divisions.append(dict(label=str(label), age_groups=age_tokens(str(label)),
+                    competition_class=match[1] if match else '',
+                    entry_fee=item.get('Fee'), fee_label=str(item.get('Fee') if item.get('Fee') is not None else '')))
+        type_name = self._type_id_to_name.get(int(record.get('TournamentTypeID') or 0)) or record.get('Name') or ''
+        self.source_details[url] = {'divisions': divisions, 'locations': _safe_json_loads(record.get('TComplexArr')) or [],
+            'source_event_type': type_name, 'source_url': url}
+        self.source_details[url]['extra_fees'] = [{key: item.get(key) for key in ('description', 'amount', 'sequence')}
+            for item in (_safe_json_loads(record.get('TExtraFeesArr')) or [])]
+        from common.softball_description import public_url, description
+        self.source_details[url]['source_links'] = [dict(label=str(item.get('text') or ''), url=public_url(item.get('url'), url))
+            for item in (_safe_json_loads(record.get('TLinkArr')) or []) if public_url(item.get('url'), url)]
+        # A storefront slug/payment link is not a verified registration endpoint.
+        if record.get('StoreFrontPage'):
+            self.source_details[url]['storefront_page'] = record['StoreFrontPage']
+        if public_url(record.get('PaymentLinkURL'), url):
+            self.source_details[url]['payment_link'] = public_url(record['PaymentLinkURL'], url)
+        if record.get('TournamentDescription'):
+            self.source_details[url]['description'] = description(record['TournamentDescription'], base_url=url)
+        row = super().extract_event_details(url, driver, **kwargs)
+        # Retain all normalized facility addresses for the website adapter.
+        from scrapers.topgun_scraper import _parse_complex_location
+        self.source_details[url]['locations'] = [dict(place, **_parse_complex_location(place.get('location') or ''))
+            for place in self.source_details[url]['locations']]
+        row['Tournament-type'] = 'Team'
+        # The shared baseball parser treats numeric zero as empty. Preserve the
+        # actual softball fee pairs without modifying baseball behavior.
+        slot = 1
+        for division in divisions:
+            for age in division['age_groups']:
+                if slot > 13:
+                    break
+                row[f'Age-groups.{slot}'] = age
+                from common.softball_rows import source_amount
+                row[f'Entry-fee.{slot}'] = source_amount(division['entry_fee'])
+                slot += 1
+        from common.softball_fields import export_fields
+        row, self.source_details[url] = export_fields(row, self.source_details[url])
+        return row

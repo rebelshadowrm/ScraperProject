@@ -28,7 +28,10 @@ from common.softball_transport import source_stage, source_transport, PROVIDER, 
 from common.softball_lifecycle import retain_cancellation
 
 
-def acquire(*, run_dir, ledger, registry=None, state_codes=None):
+def acquire(*, run_dir, ledger, registry=None, state_codes=None, driver_factory=None,
+            browser_limit=5000, browser_seconds=1800, max_listing_pages=100):
+    if min(browser_limit, browser_seconds, max_listing_pages) <= 0:
+        raise ValueError('Collection budgets must be positive')
     run_dir = Path(run_dir)
     run_dir.mkdir(parents=True, exist_ok=False)
     registry = registry or softball_registry()
@@ -48,15 +51,34 @@ def acquire(*, run_dir, ledger, registry=None, state_codes=None):
             continue
         outcome = {"status": "running", "coverage_complete": False, "states": {},'started_at':datetime.now(timezone.utc).isoformat()}
         report["providers"][provider] = outcome
-        scraper = cls()
+        try:
+            scraper = cls()
+        except Exception as exc:
+            outcome.update(status='failed', error=type(exc).__name__, error_message=str(exc)[:500],
+                finished_at=datetime.now(timezone.utc).isoformat())
+            save_json_atomic(report, report_path)
+            continue
         provider_token=PROVIDER.set(provider)
         outcome['coverage_limitations'] = list(getattr(scraper,'COVERAGE_LIMITATIONS',[]))
         provider_dir = run_dir / provider
         provider_dir.mkdir()
+        driver = None
         try:
+            existing = provider in {'ncs_fastpitch', 'topgun_sports'}
+            if existing:
+                from common.softball_access import ProviderAccessError
+                try:
+                    scraper.require_permission()
+                except ProviderAccessError as exc:
+                    outcome.update(status='blocked' if exc.kind != 'locally_disabled' else 'disabled',
+                        reason=str(exc), restriction_kind=exc.kind, local_restriction=True)
+                    continue
+                if provider == 'ncs_fastpitch':
+                    from common.softball_existing_national import open_browser
+                    driver = open_browser(provider_dir, driver_factory, limit=browser_limit, seconds=browser_seconds)
             scopes = list(dict.fromkeys(state_codes + (list(getattr(scraper,'SEARCH_STATE_ALIASES',{}))+
                 list(getattr(scraper,'SEARCH_MULTI_STATE_SCOPES',{})) if default_scopes else [])))
-            for state in (scopes if provider in REGISTERPLAY else ["US"]):
+            for state in (scopes if provider in REGISTERPLAY or existing else ["US"]):
                 scope = {"status": "running", "discovered": 0, "accepted": 0, "unchanged": 0,
                          "detail_attempted": 0, "held": [],'lifecycle_updates':0}
                 outcome["states"][state] = scope
@@ -64,7 +86,9 @@ def acquire(*, run_dir, ledger, registry=None, state_codes=None):
                 try:
                     discovery_offset=len(operations())
                     with source_stage('discovery'):
-                        links = (discover_pgf(scraper) if provider == "pgf" else
+                        from common.softball_existing_national import discover_existing
+                        links = (discover_existing(provider, scraper, state, driver, max_pages=max_listing_pages) if existing else
+                                 discover_pgf(scraper) if provider == "pgf" else
                                  discover_state(scraper, state, capture=provider_dir / (state + ".json")) if provider in REGISTERPLAY else
                                  discover_national(provider,scraper))
                     scope.update(discovered=len(links), held=links.held, collection_complete=links.complete,
@@ -90,7 +114,7 @@ def acquire(*, run_dir, ledger, registry=None, state_codes=None):
                             scope['detail_attempted'] += 1
                             detail_offset=len(operations())
                             with source_stage('detail'):
-                                row = normalize_row(scraper.extract_event_details(url))
+                                row = normalize_row(scraper.extract_event_details(url, driver) if provider == 'ncs_fastpitch' else scraper.extract_event_details(url))
                             valid, reason = validate_event_data(row)
                             if not valid:
                                 raise SourceEventIncomplete(reason)
@@ -128,6 +152,12 @@ def acquire(*, run_dir, ledger, registry=None, state_codes=None):
                             scope["accepted"] += 1
                             report["accepted"] += 1
                         except (SourceEventIncomplete, SourceEventOutOfScope, ValueError) as exc:
+                            if existing and not isinstance(exc, SourceEventOutOfScope):
+                                with ledger_lock(ledger):
+                                    data = load_events(ledger)
+                                    if key in data['events']:
+                                        data['events'][key]['last_attempt_status'] = 'failed'
+                                        save_events(data, ledger)
                             if isinstance(exc,SourceEventOutOfScope):
                                 facts=getattr(scraper,'source_details',{}).get(url,{})
                                 with ledger_lock(ledger):
@@ -140,20 +170,38 @@ def acquire(*, run_dir, ledger, registry=None, state_codes=None):
                                                   "out_of_scope": isinstance(exc, SourceEventOutOfScope)})
                         except Exception as exc:
                             scope["held"].append({"event_id": key, "reason": type(exc).__name__, "out_of_scope": False})
+                            if existing:
+                                with ledger_lock(ledger):
+                                    data = load_events(ledger)
+                                    if key in data['events']:
+                                        data['events'][key]['last_attempt_status'] = 'failed'
+                                        save_events(data, ledger)
                         save_json_atomic(report, report_path)
                     scope["status"] = "partial" if any(not item.get("out_of_scope") for item in scope["held"]) or not links.complete else "complete"
                 except Exception as exc:
                     scope.update(status="failed", error=type(exc).__name__,error_message=str(exc)[:500])
+                    response = getattr(exc, 'response', None)
+                    if response is not None:
+                        scope['http_status'] = response.status_code
+                        scope['failure_kind'] = 'http_authentication' if response.status_code == 401 else 'http_forbidden' if response.status_code == 403 else 'http_error'
                     if 'collection_complete' not in scope:scope['discovered']=None
                 save_json_atomic(report, report_path)
             outcome['requested_scope_complete']=all(s["status"] == "complete" for s in outcome["states"].values())
             outcome["coverage_complete"] = (default_scopes and not outcome['coverage_limitations']
                 and all(s["status"] == "complete" for s in outcome["states"].values()))
             outcome["status"] = "complete" if outcome["coverage_complete"] else "partial"
+        except Exception as exc:
+            outcome.update(status='failed', error=type(exc).__name__, error_message=str(exc)[:500])
         finally:
+            if driver is not None:
+                try:
+                    driver.quit()
+                except Exception:
+                    pass
             outcome['finished_at']=datetime.now(timezone.utc).isoformat()
             requests=[op for op in operations() if op.get('provider')==provider]
             outcome['transport']={'network_requests':sum(op.get('network_attempts',0) for op in requests),
+                'browser_navigations':driver.calls if driver is not None else sum(op.get('browser_navigations',0) for op in requests),
                 'detail_requests':sum(op.get('network_attempts',0) for op in requests if op['stage']=='detail'),
                 'failures':[op for op in requests if op['status']=='failed']}
             PROVIDER.reset(provider_token)
@@ -170,11 +218,21 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-dir", required=True, type=Path)
     parser.add_argument("--ledger", required=True, type=Path)
+    parser.add_argument('--providers', nargs='+', choices=sorted(softball_registry()))
+    parser.add_argument('--states', nargs='+', choices=[s.abbr for s in states.STATES] + ['DC'])
+    parser.add_argument('--max-requests', type=int, default=20000)
+    parser.add_argument('--browser-navigation-limit', type=int, default=5000)
+    parser.add_argument('--browser-seconds', type=int, default=1800)
+    parser.add_argument('--max-listing-pages', type=int, default=100)
     args = parser.parse_args(argv)
     from scripts.softball_provider_cycle import CaptureFetcher
-    fetcher=CaptureFetcher(args.run_dir.parent/(args.run_dir.name+'-captures'),max_requests=20000)
+    fetcher=CaptureFetcher(args.run_dir.parent/(args.run_dir.name+'-captures'),max_requests=args.max_requests)
+    registry = softball_registry()
+    if args.providers:
+        registry = {name: registry[name] for name in args.providers}
     with source_transport(fetcher):
-        result = acquire(run_dir=args.run_dir, ledger=args.ledger)
+        result = acquire(run_dir=args.run_dir, ledger=args.ledger, registry=registry, state_codes=args.states,
+            browser_limit=args.browser_navigation_limit, browser_seconds=args.browser_seconds, max_listing_pages=args.max_listing_pages)
     print(json.dumps(result))
     return 0 if result["status"] == "complete" else 1
 

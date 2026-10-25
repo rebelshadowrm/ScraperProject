@@ -27,3 +27,4 @@ geckodriver.exe
 # OS / editor noise
 .DS_Store
 Thumbs.db
+/provider-access.local.json

@@ -2,7 +2,6 @@
 import os
 import re
 from datetime import datetime, timezone
-from pathlib import Path
 from urllib.parse import parse_qs, urlsplit,urljoin
 
 from us import states
@@ -20,14 +19,23 @@ class NCSFastpitchScraper(NCSScraper):
     LOCATIONS_SOURCE = "dynamic"
     DYNAMIC_LOCATIONS = True
     BATCH_DELAY_SECONDS = 5
+    BLOCKER = 'Operator authorization required; national browser strategy available, live coverage unverified'
+    COVERAGE_LIMITATIONS = ['NCS browser pagination and date metadata require authorized live acceptance']
 
-    def __init__(self, *, assumed_year=None):
+    def __init__(self, *, assumed_year=None, season_year=None, collected_on=None):
         self._source_pages = {}
         self.source_details = {}
+        self.collected_on = collected_on or datetime.now().date()
+        self.season_year = season_year if season_year is not None else os.environ.get('SCRAPER_NCS_FASTPITCH_SEASON_YEAR') or None
+        if self.season_year is not None:
+            from common.ncs_season import season_start
+            self.season_year = season_start(self.season_year)
+        self.discovery_revisions = {}
+        # Legacy explicit calendar-year override is retained for existing jobs.
         setting=assumed_year if assumed_year is not None else os.environ.get('SCRAPER_NCS_FASTPITCH_ASSUMED_YEAR','')
         self._assumed_year_basis='operator_supplied_year'
         if setting=='current':
-            setting=datetime.now().year
+            setting=self.collected_on.year
             self._assumed_year_basis='operator_current_calendar_year'
         if setting in ('',None):
             self.assumed_year=None
@@ -39,10 +47,11 @@ class NCSFastpitchScraper(NCSScraper):
 
     @staticmethod
     def require_permission():
-        path = os.environ.get("SCRAPER_NCS_FASTPITCH_PERMISSION_FILE")
-        if not path or not Path(path).is_file() or not Path(path).read_text(encoding="utf-8").strip():
-            raise RuntimeError("NCS fastpitch requires a local record of written acquisition/redistribution permission; "
-                               "set SCRAPER_NCS_FASTPITCH_PERMISSION_FILE to that record")
+        from common.softball_access import require_access
+        return require_access('ncs_fastpitch')
+
+    def get_discovery_revision(self, url):
+        return self.discovery_revisions.get(url)
 
     def get_dynamic_locations(self):
         self.require_permission()
@@ -103,22 +112,24 @@ class NCSFastpitchScraper(NCSScraper):
     def _parse_details_page(self, soup):
         date_tags = soup.select("hgroup > h3.inline-block.m0")
         raw = date_tags[-1].get_text(" ", strip=True) if date_tags else ""
-        if not re.search(r"\b\d{4}\b", raw):
-            if not raw or self.assumed_year is None:
-                raise ValueError("NCS fastpitch source date has no explicit year; supply an explicit assumed run year or obtain a dated feed")
-            from bs4 import BeautifulSoup
+        from common.ncs_season import resolve_dates
+        # Only an explicitly labelled source season is evidence; title years are
+        # not necessarily seasons. The runner may also supply verified metadata.
+        season = soup.select_one('[data-season-start-year], meta[name="ncs-season"]')
+        provider_season = (season.get('data-season-start-year') or season.get('content')) if season else getattr(self, 'provider_season', None)
+        start, end, self._date_resolution = resolve_dates(raw, collected_on=self.collected_on,
+            provider_season=provider_season, override=self.season_year, calendar_year=self.assumed_year)
+        if self.assumed_year is not None and self._date_resolution['assumed'] and not provider_season and self.season_year is None:
+            self._date_resolution['basis'] = self._assumed_year_basis
+        # Keep the existing explicitly dated parser's formatting for compatibility.
+        if re.search(r'\b\d{4}\b', raw):
             from common.validation import parse_event_date
-            copied=BeautifulSoup(str(soup),'html.parser')
-            copied.select('hgroup > h3.inline-block.m0')[-1].string=f'{raw} {self.assumed_year}'
-            result=super()._parse_details_page(copied)
-            start,end=map(parse_event_date,result[1:])
-            if start is None or end is None or end<start:
-                raise ValueError('NCS assumed-year date is invalid or crosses an unresolved year boundary')
-            self._date_resolution=dict(raw_label=raw,assumed=True,year=self.assumed_year,
-                basis=self._assumed_year_basis,selected_at=datetime.now(timezone.utc).isoformat())
-            return result
-        self._date_resolution=dict(raw_label=raw,assumed=False,basis='source_explicit_year')
-        return super()._parse_details_page(soup)
+            old = super()._parse_details_page(soup)
+            if parse_event_date(old[1]) == start and parse_event_date(old[2]) == end:
+                return old
+            return old[0], start.strftime('%m/%d/%Y'), end.strftime('%m/%d/%Y')
+        title = soup.select_one('h1.mv-sm strong, h1.mv-sm')
+        return title.get_text(strip=True) if title else '', start.strftime('%b %d %Y'), end.strftime('%b %d %Y')
 
     def _get_soup(self, driver, page_url, **kwargs):
         # Do not certify missing fee/contact/venue pages from best-effort HTML.
@@ -149,11 +160,17 @@ class NCSFastpitchScraper(NCSScraper):
             fee = amount.get_text(" ", strip=True) if amount else ""
             from common.age_groups import age_tokens
             source_divisions.append({"label": label, "age_groups": age_tokens(label), "entry_fee": fee,
+                "competition_class": (re.search(r'\b(?:\d{1,2})U\s*(Open|A|AA|AAA|B|C|Rec|Gold)\b', label, re.I).group(1)
+                    if re.search(r'\b(?:\d{1,2})U\s*(Open|A|AA|AAA|B|C|Rec|Gold)\b', label, re.I) else ''),
                 "restrictions": panel.select_one(".locations").get_text(" ", strip=True)
                 if panel.select_one(".locations") else ""})
         source_locations = [{key: site.get("data-" + attr, "") for key, attr in
                              (("venue", "title"), ("address", "line1"), ("city_state_zip", "line2"), ("state", "state"))}
                             for site in locations.select("ul.list-sites li[data-title]")]
+        for place in source_locations:
+            match = re.fullmatch(r'(.+),\s*([A-Z]{2})\s+(\d{5}(?:-\d{4})?)', place['city_state_zip'])
+            if match:
+                place.update(city=match[1], state=match[2], zip=match[3])
         for index in range(1, 14):
             row[f"Age-groups.{index}"] = ""
             row[f"Entry-fee.{index}"] = ""
@@ -163,8 +180,24 @@ class NCSFastpitchScraper(NCSScraper):
         # Preserve B/C/Rec labels, unknown eligibility and every venue in rich
         # canonical metadata, without extending the baseball dropdown contract.
         self.source_details[url] = {"divisions": source_divisions, "locations": source_locations,
-                                    "date_resolution":dict(self._date_resolution)}
+                                    "date_resolution":dict(self._date_resolution), 'source_url': details_url}
+        source = self._source_pages[details_url]
+        guarantee = re.search(r'\b([1-9])\s*(?:GG\b|Games? Guarantee\b)', row.get('Tournament-name', ''), re.I)
+        if guarantee:
+            row['Guaranteed-games'] = guarantee[1]
+            self.source_details[url]['game_guarantee_source_label'] = guarantee[0]
+        for selector, field in [('hgroup h4.stature', 'source_event_type'), ('hgroup h4.mv-sm', 'source_event_classification')]:
+            label = source.select_one(selector)
+            if label:
+                self.source_details[url][field] = label.get_text(' ', strip=True)
+        registration = next((a for a in source.select('a') if a.get_text(' ', strip=True) == 'Register Now'), None)
+        if registration:
+            # The captured source uses a page action, not a public direct URL.
+            self.source_details[url]['registration'] = dict(page_url=details_url, action_label='Register Now',
+                direct_url=None, action_available=not registration.has_attr('disabled'))
         row["More-information-and-additional-tournament-locations"] = " | ".join(
             [f"{item['label']}: {item['entry_fee']} {item['restrictions']}" for item in source_divisions]
-            + ["; ".join(item.values()) for item in source_locations])
+            + ["; ".join(item[key] for key in ('venue', 'address', 'city_state_zip', 'state')) for item in source_locations])
+        from common.softball_fields import export_fields
+        row, self.source_details[url] = export_fields(row, self.source_details[url])
         return row

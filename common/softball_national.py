@@ -17,6 +17,7 @@ NATIONAL_STRATEGIES.update(fasa='all_dates_all_states_table',topgun_events='tagu
     triplecrown_fastpitch='published_fastpitch_schedule',usssa_fastpitch='published_state_directory_pages',
     usfa='published_state_directory',alliance_fastpitch='source_season_all_league_pages')
 NATIONAL_STRATEGIES['pg_softball']='published_form_and_server_paging'
+NATIONAL_STRATEGIES.update(ncs_fastpitch='ncs_state_browser_pages', topgun_sports='topgun_sports_state_feed')
 
 
 def discover_pgf(scraper, *, max_pages=200):

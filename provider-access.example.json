@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "providers": {
+    "ncs_fastpitch": {"enabled": false},
+    "topgun_sports": {"enabled": false}
+  }
+}

@@ -94,6 +94,11 @@ classes, fee pairs (including zero), contacts, venues and page registration acti
 are retained without invented URLs. Diamond's contact-name director fallback and
 structured metadata contracts apply.
 
+NCS's published League / Camps and Clinics event types are excluded before the
+remaining detail reads. Top Gun softball excludes explicit umpire training and
+umpire-specific types; merely mentioning umpires in a team tournament title does
+not exclude it. The inherited baseball title filter retains its previous behavior.
+
 ```powershell
 .venv/Scripts/python.exe -m unittest test_suite.test_ncs_season test_suite.test_existing_softball_national test_suite.test_softball_acquisition
 .venv/Scripts/python.exe -m unittest discover -s test_suite -p test_daily_acquisition.py

@@ -181,6 +181,40 @@ class ExistingNationalTests(unittest.TestCase):
             self.assertIsNone(scraper.source_details[url]['registration']['direct_url'])
             self.assertFalse(scraper.source_details[url]['registration']['action_available'])
 
+    def test_ncs_excludes_published_leagues_and_camps_before_other_detail_reads(self):
+        from common.source_exclusions import SourceEventOutOfScope
+        class NonTournament(FixtureBrowser):
+            kind = 'League'
+            def get(self, url):
+                self.urls = getattr(self, 'urls', []) + [url]
+                super().get(url)
+                self.page_source = self.page_source.replace('</hgroup>', f'<h4 class="stature">{self.kind}</h4></hgroup>')
+        with patch.object(NCSFastpitchScraper, 'require_permission'):
+            for kind in ('League', 'Camps and Clinics'):
+                browser = NonTournament()
+                browser.kind = kind
+                with self.assertRaises(SourceEventOutOfScope):
+                    NCSFastpitchScraper().extract_event_details('https://www.playncs.com/fastpitch/Events/Details/42/event', browser)
+                self.assertEqual(len(browser.urls), 1)
+
+    def test_team_tournament_mentioning_umpires_survives_only_softball_filter(self):
+        from scrapers.topgun_scraper import TopGunScraper
+        source = feed()[0]
+        rows = [dict(source, TournamentID=1, TournamentName='DUNK THE UMP EVENT---DUNK THE UMPIRES IN OUR DUNKING BOOTH'),
+                dict(source, TournamentID=2, TournamentName='UMPIRE SPRING TRAINING EVENT--GET READY FOR THE NEW SEASON')]
+        for cls, expected in ((TopGunFastpitchScraper, 1), (TopGunScraper, 0)):
+            scraper = cls()
+            try:
+                scraper._filter_loaded = True
+                scraper._state_to_location_ids = {'TX': [5]}
+                scraper._type_id_to_name = {7: 'Team'}
+                scraper._tournaments_cache = rows
+                with patch.object(TopGunFastpitchScraper, 'require_permission'):
+                    links = scraper.collect_event_links(None, 'https://topgunstats.com/tournaments?state=TX&sport=2')
+                self.assertEqual(len(links), expected)
+            finally:
+                scraper.close()
+
     def test_local_block_and_remote_forbidden_have_separate_outcomes(self):
         import requests
         with tempfile.TemporaryDirectory() as temp, \

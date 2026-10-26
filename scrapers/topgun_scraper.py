@@ -328,9 +328,7 @@ class TopGunScraper(BaseScraper):
                 type_name = (self._type_id_to_name.get(type_id) or t.get("Name") or "").strip()
                 tourney_name = (t.get("TournamentName") or "").strip()
 
-                if type_id in self._banned_type_ids:
-                    continue
-                if "umpire" in (type_name.lower() + " " + tourney_name.lower()):
+                if self._is_umpire_event(type_id, type_name, tourney_name):
                     continue
 
                 # build synthetic “event url”
@@ -366,6 +364,9 @@ class TopGunScraper(BaseScraper):
 
         logger.info("[TopGun] Collected %d tournaments for state=%s sport=%d", len(out_urls), state, sport_id)
         return out_urls
+
+    def _is_umpire_event(self, type_id, type_name, tourney_name):
+        return type_id in self._banned_type_ids or 'umpire' in (type_name.lower() + ' ' + tourney_name.lower())
 
     def extract_event_details(self, url: str, driver, **kwargs) -> Dict:
         """

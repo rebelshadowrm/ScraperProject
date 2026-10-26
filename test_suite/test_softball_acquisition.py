@@ -48,7 +48,8 @@ class FixtureDriver:
 class SoftballTests(unittest.TestCase):
     def test_permission_gate_and_default_discovery(self):
         from common.prompt_utils import get_scraper_classes
-        with patch.dict("os.environ", {}, clear=True):
+        with tempfile.TemporaryDirectory() as temp, patch.dict("os.environ", {
+                'SCRAPER_PROVIDER_CONFIG': str(Path(temp) / 'absent.json')}, clear=True):
             with self.assertRaisesRegex(RuntimeError, "disabled"):
                 NCSFastpitchScraper.require_permission()
         self.assertNotIn(NCSFastpitchScraper, get_scraper_classes())

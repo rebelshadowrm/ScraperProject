@@ -9,7 +9,7 @@ from us import states
 from common.normalize import normalize_age_group
 from scrapers.ncs_scraper import NCSScraper
 from common.collection import CollectedLinks
-from common.source_exclusions import SourceEventIncomplete
+from common.source_exclusions import SourceEventIncomplete, SourceEventOutOfScope
 
 
 class NCSFastpitchScraper(NCSScraper):
@@ -133,6 +133,8 @@ class NCSFastpitchScraper(NCSScraper):
         return title.get_text(strip=True) if title else '', start.strftime('%b %d %Y'), end.strftime('%b %d %Y')
 
     def _get_soup(self, driver, page_url, **kwargs):
+        if page_url in self._source_pages:
+            return self._source_pages[page_url]
         # Do not certify missing fee/contact/venue pages from best-effort HTML.
         kwargs["soft_timeout"] = False
         soup = super()._get_soup(driver, page_url, **kwargs)
@@ -145,6 +147,12 @@ class NCSFastpitchScraper(NCSScraper):
         self.require_permission()
         self._source_pages.clear()
         self._date_resolution={}
+        details_url = self._force_details_url(url)
+        header = self._get_soup(driver, details_url, wait_time=15, wait_css='h1.mv-sm')
+        kind = header.select_one('hgroup h4.stature')
+        if kind and re.search(r'\bleague\b|\bcamps?\b|\bclinics?\b', kind.get_text(' ', strip=True), re.I):
+            self.source_details[url] = {'source_event_type': kind.get_text(' ', strip=True), 'source_url': details_url}
+            raise SourceEventOutOfScope('NCS published event type is not a team tournament: ' + kind.get_text(' ', strip=True))
         row = super().extract_event_details(url, driver, **kwargs)
         if not row:
             return row

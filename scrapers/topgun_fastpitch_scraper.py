@@ -36,6 +36,12 @@ class TopGunFastpitchScraper(TopGunScraper):
     def get_discovery_revision(self, url):
         return self.discovery_revisions.get(url)
 
+    def _is_umpire_event(self, type_id, type_name, tourney_name):
+        # A team tournament mentioning umpires is not an umpire training event.
+        return type_id in self._banned_type_ids or bool(re.search(
+            r'\bumpires?\s+(?:spring\s+)?(?:training|clinic|school|certification)\b',
+            type_name + ' ' + tourney_name, re.I))
+
     def _get(self, url, params=None):
         self.require_permission()
         if self.request_count >= 8:

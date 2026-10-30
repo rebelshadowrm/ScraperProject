@@ -27,4 +27,9 @@ geckodriver.exe
 # OS / editor noise
 .DS_Store
 Thumbs.db
+
+# Organizer source plans, credentials/config and internal acceptance evidence.
+/docs/internal/
+/organizer-delivery.local.json
+/organizer-inventory.local.json
 /provider-access.local.json

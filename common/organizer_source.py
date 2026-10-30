@@ -1,0 +1,214 @@
+"""Bounded public HTTPS reads and deterministic, page-specific extraction.
+
+Connections pin a validated public DNS address while TLS checks the original
+hostname. Redirects require explicit planned URLs; cookies/proxies are unused.
+"""
+import http.client
+import ipaddress
+import socket
+import ssl
+import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from urllib.parse import urljoin
+from urllib.robotparser import RobotFileParser
+
+from bs4 import BeautifulSoup
+from common.organizer_contract import digest, public_url, validate_value
+
+AGENT = 'ScraperProject-Organizer/1.0'
+
+
+class SourceFailure(RuntimeError):
+    def __init__(self, reason, retry_after=0):
+        super().__init__(reason)
+        self.retry_after = retry_after
+
+
+def retry_after(value):
+    try:
+        return max(0, int(value))
+    except (ValueError, TypeError):
+        try:
+            return max(0, (parsedate_to_datetime(value) - datetime.now(timezone.utc)).total_seconds())
+        except (ValueError, TypeError, OverflowError):
+            return 0
+
+
+def public_addresses(host):
+    addresses = sorted({r[4][0] for r in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)})
+    if not addresses or any(not ipaddress.ip_address(ip).is_global for ip in addresses):
+        raise SourceFailure('Private/reserved source address rejected')
+    return addresses
+
+
+class Fetcher:
+    def __init__(self, store, *, request_budget=12, byte_budget=4_000_000, seconds=90,
+                 domain_delay=1.0, request=None):
+        self.store = store
+        self.request_budget, self.byte_budget = request_budget, byte_budget
+        self.deadline = time.monotonic() + seconds
+        self.domain_delay = max(1.0, domain_delay)
+        self.request = request or self._request
+        self.metrics = dict(requests=0, pages=0, robots=0, not_modified=0, bytes=0, cache_hits=0)
+        self.last_domain = {}
+        self.robots = {}
+        self.checked = {}
+        self.cooldown = {}
+
+    def _request(self, url, headers, timeout):
+        parsed = public_url(url)
+        addresses = public_addresses(parsed.hostname)
+        connection = http.client.HTTPSConnection(parsed.hostname, timeout=timeout, context=ssl.create_default_context())
+        # HTTPSConnection uses the original hostname for TLS SNI and certificate
+        # verification; only its socket connection is pinned to the checked IP.
+        connection._create_connection = lambda _address, timeout, source_address=None: socket.create_connection(
+            (addresses[0], 443), timeout, source_address)
+        try:
+            path = parsed.path or '/'
+            if parsed.query:
+                path += '?' + parsed.query
+            connection.request('GET', path, headers=headers)
+            response = connection.getresponse()
+            body = bytearray()
+            while True:
+                if time.monotonic() >= self.deadline:
+                    raise SourceFailure('Run time budget exhausted')
+                chunk = response.read(16384)
+                self.metrics['bytes'] += len(chunk)
+                if len(body) + len(chunk) > 1_000_000 or self.metrics['bytes'] > self.byte_budget:
+                    raise SourceFailure('Source byte budget exhausted')
+                if not chunk:
+                    break
+                body.extend(chunk)
+            return response.status, dict((k.lower(), v) for k, v in response.getheaders()), bytes(body)
+        finally:
+            connection.close()
+
+    def read(self, url, headers=None):
+        host = public_url(url).hostname
+        if time.time() < self.cooldown.get(host, 0):
+            raise SourceFailure('Domain Retry-After cooldown', self.cooldown[host] - time.time())
+        if self.metrics['requests'] >= self.request_budget:
+            raise SourceFailure('Request budget exhausted')
+        wait = self.last_domain.get(host, 0) + self.domain_delay - time.monotonic()
+        if time.monotonic() + max(0, wait) >= self.deadline:
+            raise SourceFailure('Run time budget exhausted')
+        if wait > 0:
+            time.sleep(wait)
+        self.metrics['requests'] += 1
+        self.last_domain[host] = time.monotonic()
+        try:
+            status, response_headers, body = self.request(url, {'User-Agent': AGENT,
+                'Accept': 'text/html,text/plain', 'Accept-Encoding': 'identity', **(headers or {})},
+                min(10, max(0.1, self.deadline - time.monotonic())))
+        except (OSError, http.client.HTTPException) as exc:
+            raise SourceFailure('Source transport failure: ' + type(exc).__name__) from exc
+        if status in (429, 503):
+            delay = max(60, retry_after(response_headers.get('retry-after')))
+            self.cooldown[host] = time.time() + delay
+            raise SourceFailure('Source throttled: ' + str(status), delay)
+        return status, response_headers, body
+
+    def allowed(self, url):
+        parsed = public_url(url)
+        origin = 'https://' + parsed.hostname
+        if origin not in self.robots:
+            self.metrics['robots'] += 1
+            status, _, data = self.read(origin + '/robots.txt')
+            if status == 404:
+                self.robots[origin] = None
+            elif status == 200:
+                policy = RobotFileParser()
+                policy.parse(data.decode('utf-8', errors='replace').splitlines())
+                self.robots[origin] = policy
+                self.domain_delay = max(self.domain_delay, policy.crawl_delay(AGENT) or 0,
+                                        policy.crawl_delay('*') or 0)
+                rate = policy.request_rate(AGENT) or policy.request_rate('*')
+                if rate:
+                    self.domain_delay = max(self.domain_delay, rate.seconds / rate.requests)
+            else:
+                raise SourceFailure('Robots policy unavailable: ' + str(status))
+        policy = self.robots[origin]
+        if policy and not policy.can_fetch(AGENT, url):
+            raise SourceFailure('Robots disallows planned page')
+
+    def page(self, url, allowed_urls):
+        if url in self.checked:
+            self.metrics['cache_hits'] += 1
+            return self.checked[url]
+        original = url
+        for _ in range(3):
+            if url not in allowed_urls:
+                raise SourceFailure('Redirect requires an explicitly planned public page')
+            self.allowed(url)
+            cached = self.store.cache_get(url)
+            headers = {}
+            if cached:
+                if cached['etag']:
+                    headers['If-None-Match'] = cached['etag']
+                if cached['modified']:
+                    headers['If-Modified-Since'] = cached['modified']
+            self.metrics['pages'] += 1
+            status, response_headers, data = self.read(url, headers)
+            if status in (301, 302, 303, 307, 308):
+                url = urljoin(url, response_headers.get('location', ''))
+                public_url(url)
+                continue
+            if status == 304 and cached:
+                self.metrics['not_modified'] += 1
+                body = cached['body']
+                self.store.cache_put(url, body, cached['etag'], cached['modified'])
+            elif status == 200:
+                if ('html' not in response_headers.get('content-type', '').lower()
+                        or response_headers.get('content-encoding', 'identity') != 'identity'):
+                    raise SourceFailure('Expected uncompressed source HTML')
+                body = data.decode('utf-8', errors='replace')
+                if ('<' not in body or any(marker in body[:10000].lower() for marker in
+                        ('verify you are human', 'just a moment', 'cf-chl-', 'captcha'))):
+                    raise SourceFailure('Source blocked or malformed; no bypass attempted')
+                self.store.cache_put(url, body, response_headers.get('etag'), response_headers.get('last-modified'))
+            else:
+                raise SourceFailure('Source unavailable: ' + str(status))
+            self.checked[original] = self.checked[url] = (url, body)
+            return url, body
+        raise SourceFailure('Redirect budget exhausted')
+
+
+def extract_page(page, body, recipe):
+    soup = BeautifulSoup(body, 'html.parser')
+    for node in soup(['script', 'style', 'noscript', 'template']):
+        node.decompose()
+    facts, missing = {}, []
+    if not soup.find(['html', 'body', 'main']):
+        raise SourceFailure('Malformed source document')
+    for field, rule in page['rules'].items():
+        nodes = soup.select(rule['selector'])
+        if not nodes:
+            missing.append(field)
+            continue
+        values = []
+        for node in nodes:
+            raw = node.get(rule['attribute'], '') if rule.get('attribute') else node.get_text(' ', strip=True)
+            prefix = rule.get('strip_prefix', '')
+            if prefix:
+                if not raw.startswith(prefix):
+                    continue
+                raw = raw[len(prefix):]
+            value = ' '.join(raw.split())
+            if value and value not in values:
+                values.append(value)
+        if len(values) != 1:
+            missing.append(field)
+            continue
+        try:
+            value = validate_value(field, values[0])
+        except ValueError:
+            missing.append(field)
+            continue
+        facts[field] = dict(value=value, source_url=page['url'], recipe=recipe,
+                           digest=digest(value), evidence=value[:400], role='organization_general')
+    if missing:
+        # Do not deliver partial "success" when a maintained selector disappears.
+        raise SourceFailure('Recipe requires review; missing/ambiguous/invalid: ' + ','.join(missing))
+    return facts

@@ -1,0 +1,175 @@
+"""Organizer observation v1. No event, publication, or ownership mutations.
+
+This is a proposal contract until the website integration owner accepts it.
+Field ownership is deliberately absent: only the receiver may decide authority.
+"""
+import hashlib
+import json
+import re
+import uuid
+from datetime import datetime, timezone
+from urllib.parse import urlsplit
+
+FIELD_LIMITS = {
+    'description': 1200, 'canonicalWebsiteUrl': 2000,
+    'contactEmail': 320, 'contactPhone': 40, 'city': 120, 'state': 2,
+    'primaryRegion': 160,
+}
+CONTACT_FIELDS = {'contactEmail', 'contactPhone'}
+OUTCOMES = {'applied', 'unchanged', 'protected', 'invalid', 'review_required', 'stale'}
+# Existing source switches also cover organizer reads on these official hosts;
+# omitting an optional provider label must never bypass a gated source.
+GATED_SOURCE_DOMAINS = {'playncs.com': 'ncs_fastpitch', 'topgunstats.com': 'topgun_sports'}
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False, allow_nan=False)
+
+
+def digest(value):
+    return hashlib.sha256(canonical(value).encode('utf-8')).hexdigest()
+
+
+def utcnow():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def timestamp(value):
+    parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    if parsed.tzinfo is None:
+        raise ValueError('Observation time requires timezone')
+    return parsed.astimezone(timezone.utc)
+
+
+def public_url(value, hosts=None):
+    parsed = urlsplit(value)
+    if (parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password
+            or parsed.port not in (None, 443) or parsed.fragment
+            or (hosts is not None and parsed.hostname.lower() not in hosts)):
+        raise ValueError('Expected an allowlisted public HTTPS URL')
+    if any(c.isspace() or ord(c) < 32 for c in value):
+        raise ValueError('Invalid URL characters')
+    return parsed
+
+
+def validate_value(field, value):
+    if field not in FIELD_LIMITS or not isinstance(value, str):
+        raise ValueError('Unsupported field or value')
+    value = ' '.join(value.split())
+    if not value or len(value) > FIELD_LIMITS[field]:
+        raise ValueError('Absent/oversize facts cannot erase or truncate a profile')
+    if field == 'contactEmail' and not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', value):
+        raise ValueError('Invalid public business email')
+    if field == 'contactPhone' and (not re.fullmatch(r'[+()\d .xXext-]{7,40}', value) or len(re.sub(r'\D', '', value)) < 7):
+        raise ValueError('Invalid public business phone')
+    if field == 'canonicalWebsiteUrl':
+        public_url(value)
+    if field == 'state' and not re.fullmatch(r'[A-Z]{2}', value):
+        raise ValueError('State requires explicit two-letter source value')
+    return value
+
+
+def validate_plan(plan):
+    required = {'organizer_id', 'sport', 'destination', 'source_id', 'identity_evidence',
+                'official_hosts', 'pages', 'recipe_version', 'recipe_status', 'permission', 'current', 'authority'}
+    if not required <= plan.keys() or not all(plan[k] for k in required - {'current', 'authority'}):
+        raise ValueError('Incomplete organizer source plan')
+    if not re.fullmatch(r'[a-z][a-z0-9_-]{0,63}', plan['sport']):
+        raise ValueError('Sport must be a configured registry key')
+    if plan['permission'].get('fetch') is not True or not plan['permission'].get('evidence'):
+        raise ValueError('Source access unresolved; no fetch permitted')
+    if plan['recipe_status'] not in ('review', 'verified'):
+        raise ValueError('Recipe needs an inspectable review/verified state')
+    if not 1 <= len(plan['pages']) <= 4:
+        raise ValueError('Plan requires one to four verified pages')
+    seen = set()
+    for page in plan['pages']:
+        public_url(page['url'], plan['official_hosts'])
+        if page['url'] in seen or not page.get('purpose') or not page.get('sport_scope'):
+            raise ValueError('Page needs unique URL, purpose and explicit sport scope')
+        seen.add(page['url'])
+        if plan['sport'] not in page['sport_scope']:
+            raise ValueError('Page is not mapped to this sport')
+        for field, rule in page['rules'].items():
+            if field not in FIELD_LIMITS or not rule.get('selector'):
+                raise ValueError('Unsupported field or missing deterministic selector')
+            if rule.get('attribute') not in (None, 'content', 'href'):
+                raise ValueError('Unsupported extraction attribute')
+    gates = {plan['provider_gate']} if plan.get('provider_gate') else set()
+    for page in plan['pages']:
+        host = public_url(page['url']).hostname
+        gates.update(gate for domain, gate in GATED_SOURCE_DOMAINS.items()
+                     if host == domain or host.endswith('.' + domain))
+    if gates:
+        from common.softball_access import require_access
+        for gate in gates:
+            require_access(gate)
+    return plan
+
+
+def key(plan):
+    return canonical([plan['destination'], plan['sport'], plan['organizer_id'], plan['source_id']])
+
+
+def envelope(plan, fields, sequence, observed_at):
+    candidates = [dict(field_key=field, value=fact['value'], source_url=fact['source_url'],
+                       recipe_id=fact['recipe'], content_digest=fact['digest'],
+                       evidence_ref='sha256:' + fact['digest']) for field, fact in sorted(fields.items())]
+    result = dict(schema_version=1, kind='organizer_observation', destination=plan['destination'],
+                  sport_key=plan.get('sport_key', plan.get('sport')), organizer_id=plan['organizer_id'], source_id=plan['source_id'],
+                  observed_at=observed_at, sequence=sequence, field_candidates=candidates)
+    result['revision'] = digest(candidates)
+    result['observation_id'] = digest(result)
+    result['idempotency_key'] = 'organizer-v1:' + result['observation_id']
+    return result
+
+
+def validate_envelope(item):
+    required = {'schema_version', 'kind', 'destination', 'sport_key', 'organizer_id', 'source_id',
+                'observed_at', 'sequence', 'field_candidates', 'revision', 'observation_id', 'idempotency_key'}
+    if set(item) != required or item['schema_version'] != 1 or item['kind'] != 'organizer_observation':
+        raise ValueError('Invalid organizer envelope version or properties')
+    if type(item['sequence']) is not int or item['sequence'] < 1:
+        raise ValueError('Invalid sequence')
+    uuid.UUID(item['organizer_id'])
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', item['source_id']):
+        raise ValueError('Invalid source identity')
+    timestamp(item['observed_at'])
+    candidates = item['field_candidates']
+    if not isinstance(candidates, list) or not candidates or len(candidates) > len(FIELD_LIMITS):
+        raise ValueError('Observation requires supported facts')
+    internal, seen = {}, set()
+    for fact in candidates:
+        if set(fact) != {'field_key', 'value', 'source_url', 'recipe_id', 'content_digest', 'evidence_ref'}:
+            raise ValueError('Fact requires bounded evidence and no authority claims')
+        field = fact['field_key']
+        if field in seen:
+            raise ValueError('Duplicate field identity')
+        seen.add(field)
+        if validate_value(field, fact['value']) != fact['value']:
+            raise ValueError('Fact is not normalized')
+        public_url(fact['source_url'])
+        if not isinstance(fact['recipe_id'], str) or not 1 <= len(fact['recipe_id']) <= 120 or fact['content_digest'] != digest(fact['value']):
+            raise ValueError('Invalid evidence digest/recipe')
+        if fact['evidence_ref'] != 'sha256:' + fact['content_digest']:
+            raise ValueError('Invalid content-addressed evidence reference')
+        internal[field] = dict(value=fact['value'], source_url=fact['source_url'], recipe=fact['recipe_id'], digest=fact['content_digest'])
+    rebuilt = envelope(item, internal, item['sequence'], item['observed_at'])
+    if any(item[k] != rebuilt[k] for k in ('revision', 'observation_id', 'idempotency_key')):
+        raise ValueError('Envelope checksum mismatch')
+    return item
+
+
+def validate_receipt(item, receipt):
+    if receipt.get('status') != 'committed':
+        raise ValueError('Unknown delivery outcome')
+    for field in ('destination', 'sport_key', 'organizer_id', 'source_id', 'sequence',
+                  'revision', 'observation_id', 'idempotency_key'):
+        if type(receipt.get(field)) is not type(item[field]) or receipt[field] != item[field]:
+            raise ValueError('Receipt identity mismatch')
+    results = receipt.get('fields', {})
+    if set(results) != {f['field_key'] for f in item['field_candidates']}:
+        raise ValueError('Receipt must account for every proposed field')
+    if any(v.get('outcome') not in OUTCOMES or not v.get('reason') for v in results.values()):
+        raise ValueError('Receipt requires supported outcomes and reasons')
+    return receipt

@@ -1,0 +1,160 @@
+"""Independent organizer queue, observations, and target-bound delivery receipts."""
+import json
+import sqlite3
+import time
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
+
+from common.organizer_contract import canonical, digest, envelope, key, utcnow, validate_plan, validate_receipt
+
+
+class OrganizerStore:
+    def __init__(self, path):
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(path, timeout=5)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute('PRAGMA journal_mode=WAL')
+        self.db.execute('PRAGMA synchronous=FULL')
+        self.db.executescript('''
+            CREATE TABLE IF NOT EXISTS organizer_work (
+                identity TEXT PRIMARY KEY, plan TEXT NOT NULL, next_check REAL NOT NULL DEFAULT 0,
+                checked_at TEXT, changed_at TEXT, failures INTEGER NOT NULL DEFAULT 0,
+                error TEXT, sequence INTEGER NOT NULL DEFAULT 0, digest TEXT);
+            CREATE INDEX IF NOT EXISTS organizer_due ON organizer_work(next_check);
+            CREATE TABLE IF NOT EXISTS organizer_observations (
+                identity TEXT NOT NULL, sequence INTEGER NOT NULL, envelope TEXT NOT NULL,
+                PRIMARY KEY(identity,sequence));
+            CREATE TABLE IF NOT EXISTS organizer_outbox (
+                identity TEXT NOT NULL, sequence INTEGER NOT NULL, status TEXT NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0, retry_at REAL NOT NULL DEFAULT 0,
+                receipt TEXT, error TEXT, PRIMARY KEY(identity,sequence));
+            CREATE TABLE IF NOT EXISTS organizer_targets (destination TEXT PRIMARY KEY, endpoint TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS organizer_cache (
+                url TEXT PRIMARY KEY, body TEXT NOT NULL, etag TEXT, modified TEXT, checked_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS organizer_leases (name TEXT PRIMARY KEY, token TEXT, expires REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS organizer_domain_backoff (host TEXT PRIMARY KEY, until_at REAL NOT NULL);
+        ''')
+        self.db.commit()
+
+    def close(self):
+        self.db.close()
+
+    @contextmanager
+    def lease(self, seconds=180):
+        token = str(uuid.uuid4())
+        self.db.execute('BEGIN IMMEDIATE')
+        try:
+            row = self.db.execute("SELECT expires FROM organizer_leases WHERE name='refresh'").fetchone()
+            if row and row['expires'] > time.time():
+                raise RuntimeError('Organizer run already holds the lease')
+            self.db.execute("INSERT OR REPLACE INTO organizer_leases VALUES ('refresh',?,?)", (token, time.time() + seconds))
+            self.db.commit()
+        except BaseException:
+            self.db.rollback()
+            raise
+        try:
+            yield token
+        finally:
+            with self.db:
+                self.db.execute("DELETE FROM organizer_leases WHERE name='refresh' AND token=?", (token,))
+
+    def register(self, plans):
+        identities = set()
+        for plan in plans:
+            validate_plan(plan)
+            if key(plan) in identities:
+                raise ValueError('Duplicate destination organizer/source identity')
+            identities.add(key(plan))
+        with self.db:
+            for plan in plans:
+                old = self.db.execute('SELECT plan FROM organizer_work WHERE identity=?', (key(plan),)).fetchone()
+                # A recipe/source/permission change is due immediately. Never reset
+                # sequences, receipts, or successful change timestamps.
+                changed = old and old['plan'] != canonical(plan)
+                self.db.execute('''INSERT INTO organizer_work(identity,plan) VALUES (?,?)
+                    ON CONFLICT(identity) DO UPDATE SET plan=excluded.plan,
+                    next_check=CASE WHEN ? THEN 0 ELSE organizer_work.next_check END''',
+                    (key(plan), canonical(plan), bool(changed)))
+
+    def due(self, *, sport=None, source=None, organizer=None, limit=10, all_items=False):
+        # Filter in SQL before LIMIT; sport inventories share one indexed queue.
+        clauses, args = [], []
+        if not all_items:
+            clauses.append('next_check<=?'); args.append(time.time())
+        for field, value in (('sport', sport), ('source_id', source), ('organizer_id', organizer)):
+            if value:
+                clauses.append("json_extract(plan,'$." + field + "')=?"); args.append(value)
+        where = ' WHERE ' + ' AND '.join(clauses) if clauses else ''
+        return list(self.db.execute('SELECT * FROM organizer_work' + where + ' ORDER BY next_check,identity LIMIT ?', (*args, limit)))
+
+    def cache_get(self, url):
+        return self.db.execute('SELECT * FROM organizer_cache WHERE url=?', (url,)).fetchone()
+
+    def cache_put(self, url, body, etag=None, modified=None):
+        with self.db:
+            self.db.execute('INSERT OR REPLACE INTO organizer_cache VALUES (?,?,?,?,?)',
+                            (url, body, etag, modified, utcnow()))
+
+    def observed(self, plan, facts, *, force=False):
+        identity, now = key(plan), utcnow()
+        self.db.execute('BEGIN IMMEDIATE')
+        try:
+            row = self.db.execute('SELECT * FROM organizer_work WHERE identity=?', (identity,)).fetchone()
+            changed = row['digest'] != digest(facts)
+            if changed or force:
+                sequence = row['sequence'] + 1
+                item = envelope(plan, facts, sequence, now)
+                self.db.execute('INSERT INTO organizer_observations VALUES (?,?,?)', (identity, sequence, canonical(item)))
+                self.db.execute("INSERT INTO organizer_outbox(identity,sequence,status) VALUES (?,?,'pending')", (identity, sequence))
+            else:
+                sequence, item = row['sequence'], None
+            self.db.execute('''UPDATE organizer_work SET checked_at=?,changed_at=CASE WHEN ? THEN ? ELSE changed_at END,
+                sequence=?,digest=?,next_check=?,failures=0,error=NULL WHERE identity=?''',
+                (now, changed, now, sequence, digest(facts), time.time() + plan.get('refresh_seconds', 86400), identity))
+            self.db.commit()
+            return item
+        except BaseException:
+            self.db.rollback()
+            raise
+
+    def failed(self, plan, error, delay=0):
+        identity = key(plan)
+        with self.db:
+            row = self.db.execute('SELECT failures FROM organizer_work WHERE identity=?', (identity,)).fetchone()
+            failures = row['failures'] + 1
+            self.db.execute('UPDATE organizer_work SET failures=?,error=?,next_check=? WHERE identity=?',
+                            (failures, str(error)[:400], time.time() + max(delay, min(86400, 60 * 2 ** min(failures, 10))), identity))
+
+    def pending(self, limit=10):
+        # Preserve revision order per profile; a newer revision cannot skip a
+        # retained unknown result. Receiver must independently reject stale input.
+        return list(self.db.execute('''SELECT o.*,r.envelope FROM organizer_outbox o JOIN organizer_observations r
+            USING(identity,sequence) WHERE o.status='pending' AND o.retry_at<=?
+            AND NOT EXISTS (SELECT 1 FROM organizer_outbox p WHERE p.identity=o.identity
+                AND p.sequence<o.sequence AND p.status='pending') ORDER BY o.identity,o.sequence LIMIT ?''', (time.time(), limit)))
+
+    def bind(self, destination, endpoint):
+        with self.db:
+            old = self.db.execute('SELECT endpoint FROM organizer_targets WHERE destination=?', (destination,)).fetchone()
+            if old and old['endpoint'] != endpoint:
+                raise ValueError('Organizer outbox belongs to another receiver target')
+            self.db.execute('INSERT OR IGNORE INTO organizer_targets VALUES (?,?)', (destination, endpoint))
+
+    def receipt(self, row, receipt):
+        item = json.loads(row['envelope'])
+        validate_receipt(item, receipt)
+        with self.db:
+            self.db.execute("UPDATE organizer_outbox SET status='received',receipt=?,attempts=attempts+1,error=NULL WHERE identity=? AND sequence=?",
+                            (canonical(receipt), row['identity'], row['sequence']))
+
+    def delivery_failed(self, row, error, delay=60):
+        with self.db:
+            self.db.execute('UPDATE organizer_outbox SET attempts=attempts+1,error=?,retry_at=? WHERE identity=? AND sequence=?',
+                            (str(error)[:400], time.time() + max(60, delay), row['identity'], row['sequence']))
+
+    def diagnostics(self):
+        return dict(organizers=self.db.execute('SELECT count(*) FROM organizer_work').fetchone()[0],
+                    failed_checks=self.db.execute('SELECT count(*) FROM organizer_work WHERE error IS NOT NULL').fetchone()[0],
+                    observations=self.db.execute('SELECT count(*) FROM organizer_observations').fetchone()[0],
+                    delivery_states=[dict(r) for r in self.db.execute('SELECT status,count(*) AS count FROM organizer_outbox GROUP BY status')])

@@ -69,3 +69,10 @@ The legacy baseball Excel contract remains 56 columns. Website synchronization o
 ```
 
 Copy `delivery.example.json` to ignored `delivery.local.json` for endpoint configuration; store credentials in the scheduled account's environment. Both example destinations are disabled. The existing diamond-connected ingestion endpoint needs the correlated receipt/version wrapper described in the handoff. No Windows task is installed or activated by these commands.
+
+Organizer profile refresh uses an independent queue and source plans. See the
+[organizer contract and operations](.agents/skills/organizer-refresh/references/operations.md)
+for bounded backfill, dry-run, refresh, retry, diagnostics and disabled Windows
+task preparation. Organizer observations require the companion organizer receiver;
+event receipts and Excel exports cannot acknowledge them. Server-side per-field
+human authority and separate profile-contact permissions remain authoritative.

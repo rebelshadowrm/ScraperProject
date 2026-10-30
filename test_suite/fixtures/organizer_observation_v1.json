@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "kind": "organizer_observation",
+  "destination": "softball_connected",
+  "sport_key": "softball",
+  "organizer_id": "00000000-0000-4000-8000-000000000001",
+  "source_id": "official-fixture",
+  "observed_at": "2026-10-30T12:00:00+00:00",
+  "sequence": 1,
+  "field_candidates": [
+    {
+      "field_key": "description",
+      "value": "Youth sports, café community",
+      "source_url": "https://official.example.test/about",
+      "recipe_id": "fixture-v1",
+      "content_digest": "41ce7be3aa06f9f5ed844d22529039f318d08dfd4023cb05ba97d1ac4011fa53",
+      "evidence_ref": "sha256:41ce7be3aa06f9f5ed844d22529039f318d08dfd4023cb05ba97d1ac4011fa53"
+    }
+  ],
+  "revision": "75b691a81ced949ae9a6385fa063d518efdd5af760d834b505924bd0bc052777",
+  "observation_id": "df6069d7213c7e405e99daf9043bfbc4963fd2a644b7f165a5e5751da09d36bb",
+  "idempotency_key": "organizer-v1:df6069d7213c7e405e99daf9043bfbc4963fd2a644b7f165a5e5751da09d36bb"
+}

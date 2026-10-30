@@ -1,0 +1,17 @@
+{
+  "protocol": "organizer_observation.v1",
+  "destinations": {
+    "softball_connected": {
+      "enabled": false,
+      "sport_key": "softball",
+      "endpoint": "",
+      "token_env": "SOFTBALL_ORGANIZER_API_KEY"
+    },
+    "baseball_connected": {
+      "enabled": false,
+      "sport_key": "baseball",
+      "endpoint": "",
+      "token_env": "BASEBALL_ORGANIZER_API_KEY"
+    }
+  }
+}

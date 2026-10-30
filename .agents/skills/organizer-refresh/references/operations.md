@@ -45,10 +45,21 @@ and missing profile-contact permission require review. Source mappings and
 allowed fields/hosts are server-managed, never collector authority. Latest
 candidates remain in observation receipts separately from effective values.
 Returning a field to automatic mode must preserve its current value, set a
-server epoch and queue a fresh fetch. That owner integration remains pending;
+server epoch and queue a fresh fetch. The companion owner API implements the
+epoch; its candidate/source UI and schema installation remain pending.
 `--force-observation` can generate a new sequence after a fresh permitted read
 despite an unchanged digest and prior protected receipts. It is not an overwrite
 permission and the receiver still checks freshness, authority and source time.
+
+Dedicated authenticated GET `/api/acquisition/organizers` exposes only outstanding
+mapped field keys/server epochs, with keyset pagination. `poll` stores per-target
+cursors/backoff and field requests, waking only existing source plans with a
+recipe for that field. Unknown IDs/missing recipes are review items. A pending
+request forces a new observation after a successful source check even if content
+is unchanged. The receiver clears only fresh eligible applied/unchanged markers
+inside its receipt transaction. Old exact receipts cannot clear newer requests;
+failed/protected/stale/review fields remain outstanding. Local requests clear
+only for matching applied/unchanged receipts observed after their epoch.
 
 # Source plans
 
@@ -91,6 +102,7 @@ python scripts/organizer_refresh.py plan --inventory Delivery/organizers/invento
 python scripts/organizer_refresh.py backfill --state Delivery/organizers/organizers.sqlite3 --limit 10 --dry-run --report Delivery/organizers/preview.json
 python scripts/organizer_refresh.py backfill --state Delivery/organizers/organizers.sqlite3 --limit 10 --report Delivery/organizers/backfill.json
 python scripts/organizer_refresh.py refresh --state Delivery/organizers/organizers.sqlite3 --sport softball --source official-profile --limit 10 --dry-run
+python scripts/organizer_refresh.py poll --state Delivery/organizers/organizers.sqlite3 --delivery-config Delivery/organizers/delivery.json --limit 10 --dry-run
 python scripts/organizer_refresh.py retry --state Delivery/organizers/organizers.sqlite3 --delivery-config Delivery/organizers/delivery.json --limit 10 --dry-run
 python scripts/organizer_refresh.py diagnostics --state Delivery/organizers/organizers.sqlite3
 ```
@@ -98,6 +110,9 @@ python scripts/organizer_refresh.py diagnostics --state Delivery/organizers/orga
 Backfill uses the same due queue and resumes at durable checkpoints; repeat it
 until the initial inventory has been checked. Failures stay due after backoff.
 `--organizer` filters a stable organizer ID. Retry sends no source requests.
+Poll makes at most three bounded receiver GETs per invocation and persists its
+cursor. Remove `--dry-run` to persist requests after receiver integration is
+accepted. Poll, source refresh and delivery remain separate operations.
 Remove `--dry-run` for separately authorized delivery only after receiver/schema
 integration. Copy `organizer-delivery.example.json` to the ignored configuration,
 set the approved HTTPS endpoint and account environment variable names, and keep

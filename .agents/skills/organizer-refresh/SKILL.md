@@ -8,6 +8,10 @@ acquisition or delivery. Preserve `fieldSources` authority on the server. Keep
 shared website schema, owner editing and staging under the integration owner's
 sequencing. A local source preview is not verified synchronization.
 
+Before planning further organizer workflows, read Diamond Connected's maintained
+`docs/organizer-observations.md` field-control/source-provenance backlog and its
+existing management/enrichment contracts. Do not invent a second ownership model.
+
 Use the existing sport profile IDs and approved official-domain inventory. Do not
 guess identity from a name or a platform domain. Review recipes before setting
 `recipe_status=verified`; public contact permission is separate from fetch access.

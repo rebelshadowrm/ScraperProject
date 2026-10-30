@@ -7,12 +7,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common.organizer_refresh import refresh
 from common.organizer_store import OrganizerStore
-from common.organizer_delivery import deliver
+from common.organizer_delivery import deliver, poll_refresh_requests
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['plan', 'backfill', 'refresh', 'retry', 'diagnostics'])
+    parser.add_argument('command', choices=['plan', 'backfill', 'refresh', 'poll', 'retry', 'diagnostics'])
     parser.add_argument('--inventory', type=Path)
     parser.add_argument('--state', type=Path, required=True)
     parser.add_argument('--report', type=Path)
@@ -38,10 +38,11 @@ def main(argv=None):
                     raise ValueError('Destination is not registered for this sport')
             with store.lease():
                 store.register(inventory['organizers'])
-        if args.command == 'retry':
+        if args.command in ('poll', 'retry'):
             if not args.delivery_config:
                 raise ValueError('Explicit organizer delivery configuration required')
-            result = deliver(store, json.loads(args.delivery_config.read_text(encoding='utf-8-sig')),
+            operation = deliver if args.command == 'retry' else poll_refresh_requests
+            result = operation(store, json.loads(args.delivery_config.read_text(encoding='utf-8-sig')),
                              limit=args.limit, dry_run=args.dry_run)
         elif args.command in ('plan', 'diagnostics'):
             result = store.diagnostics()
@@ -55,7 +56,7 @@ def main(argv=None):
             args.report.parent.mkdir(parents=True, exist_ok=True)
             args.report.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding='utf-8')
         print(json.dumps({k: v for k, v in result.items() if k not in ('preview', 'errors')}))
-        return 1 if result.get('failed') or result.get('disabled') or result.get('deferred') else 0
+        return 1 if any(result.get(field) for field in ('failed', 'disabled', 'deferred', 'review_fields', 'review_unknown_plan', 'review_missing_recipe')) else 0
     finally:
         store.close()
 

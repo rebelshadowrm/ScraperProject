@@ -4,10 +4,11 @@ import json
 import os
 import re
 import time
+import uuid
 from urllib.parse import urlsplit
 
 import requests
-from common.organizer_contract import validate_envelope
+from common.organizer_contract import FIELD_LIMITS, timestamp, validate_envelope
 from common.organizer_source import retry_after
 
 
@@ -82,6 +83,100 @@ def deliver(store, config, *, limit=10, dry_run=True, session=None, allow_loopba
                     report['failed'] += 1
                 if time.monotonic() >= deadline:
                     break
+        return report
+    finally:
+        if own:
+            session.close()
+
+
+def poll_refresh_requests(store, config, *, limit=10, max_pages=3, dry_run=True, session=None, allow_loopback=False):
+    """Pull bounded durable epochs through the same dedicated receiver token.
+
+    Unknown organizer identities stay review items; polling never creates a plan
+    or grants overwrite authority. Partial pagination safely resumes by replay.
+    """
+    if config.get('protocol') != 'organizer_observation.v1' or not 1 <= limit <= 50 or not 1 <= max_pages <= 3:
+        raise ValueError('Bounded organizer request polling required')
+    own = session is None
+    session = session or requests.Session()
+    session.trust_env = False
+    report = dict(pages=0, queued=0, retained=0, review_unknown_plan=0, review_missing_recipe=0, review_items=[], failed=0, disabled=0, deferred=0, dry_run=dry_run)
+    deadline = time.monotonic() + 90
+    try:
+        with store.lease(seconds=120):
+            for destination, target in config.get('destinations', {}).items():
+                if target.get('enabled') is not True:
+                    report['disabled'] += 1
+                    continue
+                if report['pages'] >= max_pages:
+                    report['deferred'] += 1
+                    continue
+                backoff = store.db.execute('SELECT retry_at FROM organizer_poll_backoff WHERE destination=?', (destination,)).fetchone()
+                if backoff and backoff['retry_at'] > time.time():
+                    report['deferred'] += 1
+                    continue
+                endpoint = target.get('endpoint', '')
+                receiver_url(endpoint, allow_loopback)
+                variable = target.get('token_env', '')
+                if not re.fullmatch(r'[A-Z][A-Z0-9_]{2,100}', variable) or not target.get('sport_key'):
+                    raise ValueError('Explicit sport and credential variable required')
+                token = os.environ.get(variable, '')
+                if not token:
+                    report['failed'] += 1
+                    continue
+                prior = store.db.execute('SELECT cursor FROM organizer_poll_cursors WHERE destination=?', (destination,)).fetchone()
+                cursor = prior['cursor'] if prior else None
+                while report['pages'] < max_pages:
+                    params = dict(limit=limit)
+                    if cursor:
+                        params['cursor'] = cursor
+                    report['pages'] += 1
+                    delay = 60
+                    try:
+                        with session.get(endpoint, params=params, headers={'Authorization': 'Bearer ' + token},
+                                         timeout=(5, 10), allow_redirects=False, stream=True) as response:
+                            if response.status_code != 200:
+                                delay = max(60, retry_after(response.headers.get('Retry-After')))
+                                raise ValueError('Refresh request receiver did not return HTTP 200')
+                            body = bytearray()
+                            for chunk in response.iter_content(16384):
+                                body.extend(chunk)
+                                if len(body) > 128000 or time.monotonic() >= deadline:
+                                    raise ValueError('Refresh request response exceeds budget')
+                            result = json.loads(bytes(body))
+                        if (not isinstance(result, dict) or result.get('protocol') != 'organizer_refresh_requests.v1' or result.get('destination') != destination
+                                or result.get('sport_key') != target['sport_key'] or not isinstance(result.get('requests'), list)
+                                or len(result['requests']) > limit):
+                            raise ValueError('Refresh request scope/response mismatch')
+                        for request in result['requests']:
+                            if (not isinstance(request, dict) or set(request) != {'organizer_id', 'source_id', 'field_key', 'requested_at'}
+                                    or any(not isinstance(v, str) for v in request.values())
+                                    or request['field_key'] not in FIELD_LIMITS or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', request['source_id'])):
+                                raise ValueError('Invalid refresh request identity/field')
+                            uuid.UUID(request['organizer_id'])
+                            timestamp(request['requested_at'])
+                        next_cursor = result.get('next_cursor')
+                        if next_cursor is not None and (not isinstance(next_cursor, str) or not 1 <= len(next_cursor) <= 400 or next_cursor == cursor):
+                            raise ValueError('Invalid/repeated refresh request cursor')
+                        if not dry_run:
+                            store.bind(destination, endpoint)
+                            for request in result['requests']:
+                                outcome = store.request_refresh(destination, target['sport_key'], request)
+                                report[outcome] += 1
+                                if outcome.startswith('review_'):
+                                    report['review_items'].append(dict(request, destination=destination, sport_key=target['sport_key'], reason=outcome))
+                            with store.db:
+                                store.db.execute('INSERT OR REPLACE INTO organizer_poll_cursors VALUES (?,?)', (destination, next_cursor))
+                                store.db.execute('DELETE FROM organizer_poll_backoff WHERE destination=?', (destination,))
+                        cursor = next_cursor
+                        if cursor is None:
+                            break
+                    except (requests.RequestException, ValueError, OSError) as exc:
+                        report['failed'] += 1
+                        with store.db:
+                            store.db.execute('INSERT OR REPLACE INTO organizer_poll_backoff VALUES (?,?,?)',
+                                             (destination, time.time() + delay, type(exc).__name__))
+                        break
         return report
     finally:
         if own:

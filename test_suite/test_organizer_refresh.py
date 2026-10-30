@@ -14,6 +14,8 @@ from common.organizer_refresh import refresh
 from common.organizer_source import Fetcher, SourceFailure, extract_page, public_addresses
 from common.organizer_store import OrganizerStore
 from common.organizer_delivery import deliver
+from common.organizer_delivery import poll_refresh_requests
+from common.organizer_contract import utcnow
 
 
 def plan(sport='softball', organizer='00000000-0000-4000-8000-000000000001'):
@@ -102,6 +104,11 @@ class OrganizerTests(unittest.TestCase):
             self.assertEqual(new['checked_at'], old['checked_at'])
             self.assertEqual(new['sequence'], old['sequence'])
             self.store.db.execute('DELETE FROM organizer_domain_backoff'); self.store.db.commit()
+        fetcher = self.fetcher()
+        def timeout(*args): raise TimeoutError('synthetic source timeout')
+        fetcher.request = timeout
+        self.assertEqual(refresh(self.store, all_items=True, dry_run=False, fetcher=fetcher)['failed'], 1)
+        self.assertEqual(self.store.db.execute('SELECT digest FROM organizer_work').fetchone()[0], old['digest'])
 
     def test_conditional_304_and_shared_domain_fetch(self):
         refresh(self.store, dry_run=False, fetcher=self.fetcher(headers={'etag': '"version1"'}))
@@ -253,6 +260,75 @@ class OrganizerTests(unittest.TestCase):
             result = deliver(self.store, dict(protocol='organizer_observation.v1', destinations={}), dry_run=False)
             self.assertEqual(result['disabled'], 1)
         self.assertEqual(self.store.db.execute('SELECT count(*) FROM organizer_targets').fetchone()[0], 0)
+
+    def test_requested_epoch_forces_unchanged_observation_and_newer_epoch_survives_old_receipt(self):
+        refresh(self.store, dry_run=False, fetcher=self.fetcher())
+        def accept(row):
+            item = json.loads(row['envelope'])
+            receipt = {k: v for k, v in item.items() if k not in ('field_candidates', 'schema_version', 'kind', 'observed_at')}
+            receipt.update(status='committed', fields={c['field_key']: {'outcome': 'unchanged', 'reason': 'Fresh automatic source check'} for c in item['field_candidates']})
+            self.store.receipt(row, receipt)
+            return receipt
+        accept(self.store.pending()[0])
+        request = dict(organizer_id=self.p['organizer_id'], source_id=self.p['source_id'], field_key='description', requested_at=utcnow())
+        self.assertEqual(self.store.request_refresh(self.p['destination'], 'softball', request), 'queued')
+        refresh(self.store, dry_run=False, fetcher=self.fetcher())
+        row = self.store.pending()[0]
+        self.assertEqual(row['sequence'], 2)
+        accept(row)
+        self.assertEqual(self.store.diagnostics()['refresh_requests'], 0)
+        request['requested_at'] = '2099-01-01T00:00:00+00:00'
+        self.store.request_refresh(self.p['destination'], 'softball', request)
+        accept(row)
+        self.assertEqual(self.store.diagnostics()['refresh_requests'], 1)
+
+    def test_request_poll_paginates_resumes_and_never_creates_unknown_organizer(self):
+        request = dict(organizer_id=self.p['organizer_id'], source_id=self.p['source_id'], field_key='description', requested_at=utcnow())
+        class Response:
+            status_code = 200
+            def __enter__(self): return self
+            def __exit__(self, *args): pass
+            def iter_content(self, size): yield json.dumps(self.result).encode()
+        class Session:
+            calls = []
+            def get(self, url, **kwargs):
+                self.calls.append(kwargs)
+                response = Response()
+                cursor = kwargs['params'].get('cursor')
+                response.result = dict(protocol='organizer_refresh_requests.v1', destination='softball_connected', sport_key='softball',
+                    requests=[dict(request, organizer_id='00000000-0000-4000-8000-000000000099')] if cursor else [request], next_cursor=None if cursor else 'next-page')
+                return response
+        session = Session()
+        config = dict(protocol='organizer_observation.v1', destinations={self.p['destination']: dict(enabled=True,
+                      sport_key='softball', endpoint='https://receiver.example.test/api/acquisition/organizers', token_env='SYNTHETIC_ORGANIZER_TOKEN')})
+        with patch.dict(os.environ, SYNTHETIC_ORGANIZER_TOKEN='synthetic-test-only'):
+            first = poll_refresh_requests(self.store, config, session=session, max_pages=1, dry_run=False)
+            second = poll_refresh_requests(self.store, config, session=session, max_pages=1, dry_run=False)
+        self.assertEqual(first['queued'], 1)
+        self.assertEqual(second['review_unknown_plan'], 1)
+        self.assertEqual(session.calls[1]['params']['cursor'], 'next-page')
+        self.assertEqual(self.store.diagnostics()['organizers'], 1)
+        self.assertEqual(self.store.diagnostics()['refresh_requests'], 1)
+
+    def test_poll_retry_after_is_durable_and_blocks_early_retry(self):
+        class Response:
+            status_code = 429
+            headers = {'Retry-After': '300'}
+            def __enter__(self): return self
+            def __exit__(self, *args): pass
+        class Session:
+            calls = 0
+            def get(self, *args, **kwargs):
+                self.calls += 1
+                return Response()
+        config = dict(protocol='organizer_observation.v1', destinations={self.p['destination']: dict(enabled=True,
+                      sport_key='softball', endpoint='https://receiver.example.test/api/acquisition/organizers', token_env='SYNTHETIC_ORGANIZER_TOKEN')})
+        session = Session()
+        with patch.dict(os.environ, SYNTHETIC_ORGANIZER_TOKEN='synthetic-test-only'):
+            self.assertEqual(poll_refresh_requests(self.store, config, session=session, dry_run=False)['failed'], 1)
+            self.assertEqual(poll_refresh_requests(self.store, config, session=session, dry_run=False)['deferred'], 1)
+        self.assertEqual(session.calls, 1)
+        self.assertGreater(self.store.db.execute('SELECT retry_at FROM organizer_poll_backoff').fetchone()[0], time.time() + 295)
 
 
 if __name__ == '__main__':

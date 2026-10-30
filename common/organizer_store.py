@@ -6,7 +6,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from common.organizer_contract import canonical, digest, envelope, key, utcnow, validate_plan, validate_receipt
+from common.organizer_contract import canonical, digest, envelope, key, timestamp, utcnow, validate_plan, validate_receipt
 
 
 class OrganizerStore:
@@ -34,6 +34,11 @@ class OrganizerStore:
                 url TEXT PRIMARY KEY, body TEXT NOT NULL, etag TEXT, modified TEXT, checked_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS organizer_leases (name TEXT PRIMARY KEY, token TEXT, expires REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS organizer_domain_backoff (host TEXT PRIMARY KEY, until_at REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS organizer_refresh_requests (
+                identity TEXT NOT NULL, field_key TEXT NOT NULL, requested_at TEXT NOT NULL,
+                requested_epoch REAL NOT NULL, PRIMARY KEY(identity,field_key));
+            CREATE TABLE IF NOT EXISTS organizer_poll_cursors (destination TEXT PRIMARY KEY, cursor TEXT);
+            CREATE TABLE IF NOT EXISTS organizer_poll_backoff (destination TEXT PRIMARY KEY, retry_at REAL NOT NULL, error TEXT);
         ''')
         self.db.commit()
 
@@ -102,7 +107,8 @@ class OrganizerStore:
         try:
             row = self.db.execute('SELECT * FROM organizer_work WHERE identity=?', (identity,)).fetchone()
             changed = row['digest'] != digest(facts)
-            if changed or force:
+            requested = self.db.execute('SELECT 1 FROM organizer_refresh_requests WHERE identity=? LIMIT 1', (identity,)).fetchone()
+            if changed or force or requested:
                 sequence = row['sequence'] + 1
                 item = envelope(plan, facts, sequence, now)
                 self.db.execute('INSERT INTO organizer_observations VALUES (?,?,?)', (identity, sequence, canonical(item)))
@@ -147,6 +153,28 @@ class OrganizerStore:
         with self.db:
             self.db.execute("UPDATE organizer_outbox SET status='received',receipt=?,attempts=attempts+1,error=NULL WHERE identity=? AND sequence=?",
                             (canonical(receipt), row['identity'], row['sequence']))
+            for field, result in receipt['fields'].items():
+                if result['outcome'] in ('applied', 'unchanged'):
+                    self.db.execute('DELETE FROM organizer_refresh_requests WHERE identity=? AND field_key=? AND requested_epoch<=?',
+                                    (row['identity'], field, timestamp(item['observed_at']).timestamp()))
+
+    def request_refresh(self, destination, sport, request):
+        identity = canonical([destination, sport, request['organizer_id'], request['source_id']])
+        when = timestamp(request['requested_at']).timestamp()
+        row = self.db.execute('SELECT plan FROM organizer_work WHERE identity=?', (identity,)).fetchone()
+        if not row:
+            return 'review_unknown_plan'
+        plan = json.loads(row['plan'])
+        if request['field_key'] not in {field for page in plan['pages'] for field in page['rules']}:
+            return 'review_missing_recipe'
+        with self.db:
+            old = self.db.execute('SELECT requested_epoch FROM organizer_refresh_requests WHERE identity=? AND field_key=?', (identity, request['field_key'])).fetchone()
+            if old and old['requested_epoch'] >= when:
+                return 'retained'
+            self.db.execute('INSERT OR REPLACE INTO organizer_refresh_requests VALUES (?,?,?,?)',
+                            (identity, request['field_key'], request['requested_at'], when))
+            self.db.execute('UPDATE organizer_work SET next_check=0 WHERE identity=?', (identity,))
+        return 'queued'
 
     def delivery_failed(self, row, error, delay=60):
         with self.db:
@@ -157,4 +185,8 @@ class OrganizerStore:
         return dict(organizers=self.db.execute('SELECT count(*) FROM organizer_work').fetchone()[0],
                     failed_checks=self.db.execute('SELECT count(*) FROM organizer_work WHERE error IS NOT NULL').fetchone()[0],
                     observations=self.db.execute('SELECT count(*) FROM organizer_observations').fetchone()[0],
+                    refresh_requests=self.db.execute('SELECT count(*) FROM organizer_refresh_requests').fetchone()[0],
+                    field_outcomes=[dict(r) for r in self.db.execute("""SELECT json_extract(f.value,'$.outcome') AS outcome,count(*) AS count
+                        FROM organizer_outbox o,json_each(o.receipt,'$.fields') f WHERE o.receipt IS NOT NULL GROUP BY outcome""")],
+                    poll_backoff=[dict(r) for r in self.db.execute('SELECT * FROM organizer_poll_backoff')],
                     delivery_states=[dict(r) for r in self.db.execute('SELECT status,count(*) AS count FROM organizer_outbox GROUP BY status')])

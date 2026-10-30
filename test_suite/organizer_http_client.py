@@ -6,9 +6,10 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from common.organizer_contract import digest
 from common.organizer_delivery import deliver, poll_refresh_requests
 from common.organizer_store import OrganizerStore
+from common.organizer_source import Fetcher
+from common.organizer_refresh import refresh
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--endpoint', required=True)
@@ -31,9 +32,17 @@ with tempfile.TemporaryDirectory(prefix='organizer-http-fixture-') as temp:
         if requests['failed'] or requests['queued'] != 1:
             raise ValueError('Expected one mapped fresh-fetch request from actual receiver')
         value = 'Python outbound organizer observation reaches the real transaction'
-        store.observed(plan, {'description': dict(value=value, source_url=plan['pages'][0]['url'], recipe=plan['recipe_version'],
-                      digest=digest(value), evidence=value, role='organization_general')})
+        def retrieve(url, headers, timeout):
+            if url.endswith('/robots.txt'):
+                return 200, {}, b'User-agent: *\nAllow: /'
+            return 200, {'content-type': 'text/html'}, f'<html><main><p>{value}</p></main></html>'.encode()
+        fetcher = Fetcher(store, request=retrieve)
+        fetcher.domain_delay = 0
+        source_report = refresh(store, dry_run=False, fetcher=fetcher)
+        if source_report['failed']:
+            raise ValueError('Synthetic source recipe failed')
         report = deliver(store, config, dry_run=False, allow_loopback=True)
+        report['source_fixture_requests'] = source_report['requests']
         report['refresh_requests_remaining'] = store.diagnostics()['refresh_requests']
         print(json.dumps(report))
         if report['received'] != 1 or report['applied'] != 1 or report['refresh_requests_remaining']:

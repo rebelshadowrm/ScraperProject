@@ -67,6 +67,22 @@ class OrganizerTests(unittest.TestCase):
                 validate_envelope(item)
         self.assertEqual(self.requested, [])
 
+    def test_strict_field_source_and_sequence_contract_types(self):
+        fixture = json.loads((Path(__file__).parent / 'fixtures/organizer_observation_v1.json').read_text(encoding='utf-8'))
+        for field in (['description'], {'toString': 'description'}, None, 123):
+            item = copy.deepcopy(fixture)
+            item['field_candidates'][0]['field_key'] = field
+            with self.assertRaisesRegex(ValueError, 'fact field'):
+                validate_envelope(item)
+        for source in (123, ['official-fixture']):
+            with self.assertRaisesRegex(ValueError, 'source identity'):
+                validate_plan(dict(self.p, source_id=source))
+            item = dict(fixture, source_id=source)
+            with self.assertRaisesRegex(ValueError, 'source identity'):
+                validate_envelope(item)
+        with self.assertRaisesRegex(ValueError, 'sequence'):
+            validate_envelope(dict(fixture, sequence=2147483648))
+
     def test_initial_repeat_changed_and_restore_sequences(self):
         first = refresh(self.store, dry_run=False, fetcher=self.fetcher())
         self.assertEqual((first['changed'], first['failed']), (1, 0))

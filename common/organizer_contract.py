@@ -82,6 +82,8 @@ def validate_plan(plan, *, allow_disabled=False):
         raise ValueError('Incomplete organizer source plan')
     if not isinstance(plan['organizer_id'], str) or not ORGANIZER_ID.fullmatch(plan['organizer_id']):
         raise ValueError('Invalid organizer identity')
+    if not isinstance(plan['source_id'], str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', plan['source_id']):
+        raise ValueError('Invalid source identity')
     if type(plan.get('observation_version', 1)) is not int or plan.get('observation_version', 1) not in (1, 2):
         raise ValueError('Unsupported observation version')
     if plan.get('observation_version') == 2 and sum(bool(set(page.get('review_rules', {})) - {'organization_name'}) for page in plan['pages']) > 1:
@@ -151,11 +153,11 @@ def validate_envelope(item):
                 'observed_at', 'sequence', 'field_candidates', 'revision', 'observation_id', 'idempotency_key'}
     if set(item) != required or type(item['schema_version']) is not int or item['schema_version'] not in (1, 2) or item['kind'] != 'organizer_observation':
         raise ValueError('Invalid organizer envelope version or properties')
-    if type(item['sequence']) is not int or item['sequence'] < 1:
+    if type(item['sequence']) is not int or not 1 <= item['sequence'] <= 2147483647:
         raise ValueError('Invalid sequence')
     if not isinstance(item['organizer_id'], str) or not ORGANIZER_ID.fullmatch(item['organizer_id']):
         raise ValueError('Invalid organizer identity')
-    if not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', item['source_id']):
+    if not isinstance(item['source_id'], str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', item['source_id']):
         raise ValueError('Invalid source identity')
     timestamp(item['observed_at'])
     candidates = item['field_candidates']
@@ -166,6 +168,8 @@ def validate_envelope(item):
         if set(fact) != {'field_key', 'value', 'source_url', 'recipe_id', 'content_digest', 'evidence_ref'}:
             raise ValueError('Fact requires bounded evidence and no authority claims')
         field = fact['field_key']
+        if not isinstance(field, str):
+            raise ValueError('Invalid organizer fact field')
         if field == 'profileDetails' and item['schema_version'] != 2:
             raise ValueError('Profile group requires explicit observation v2')
         if field in seen:

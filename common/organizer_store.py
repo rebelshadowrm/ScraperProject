@@ -32,14 +32,19 @@ class OrganizerStore:
             CREATE TABLE IF NOT EXISTS organizer_targets (destination TEXT PRIMARY KEY, endpoint TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS organizer_cache (
                 url TEXT PRIMARY KEY, body TEXT NOT NULL, etag TEXT, modified TEXT, checked_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS organizer_extraction_cache (
+                cache_key TEXT PRIMARY KEY, facts TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS organizer_leases (name TEXT PRIMARY KEY, token TEXT, expires REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS organizer_domain_backoff (host TEXT PRIMARY KEY, until_at REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS organizer_refresh_requests (
                 identity TEXT NOT NULL, field_key TEXT NOT NULL, requested_at TEXT NOT NULL,
-                requested_epoch REAL NOT NULL, PRIMARY KEY(identity,field_key));
+                requested_epoch REAL NOT NULL, attempted_sequence INTEGER, PRIMARY KEY(identity,field_key));
             CREATE TABLE IF NOT EXISTS organizer_poll_cursors (destination TEXT PRIMARY KEY, cursor TEXT);
             CREATE TABLE IF NOT EXISTS organizer_poll_backoff (destination TEXT PRIMARY KEY, retry_at REAL NOT NULL, error TEXT);
         ''')
+        columns = {row[1] for row in self.db.execute('PRAGMA table_info(organizer_refresh_requests)')}
+        if 'attempted_sequence' not in columns:
+            self.db.execute('ALTER TABLE organizer_refresh_requests ADD COLUMN attempted_sequence INTEGER')
         self.db.commit()
 
     def close(self):
@@ -101,18 +106,30 @@ class OrganizerStore:
             self.db.execute('INSERT OR REPLACE INTO organizer_cache VALUES (?,?,?,?,?)',
                             (url, body, etag, modified, utcnow()))
 
+    def extracted_get(self, cache_key):
+        row = self.db.execute('SELECT facts FROM organizer_extraction_cache WHERE cache_key=?', (cache_key,)).fetchone()
+        return json.loads(row['facts']) if row else None
+
+    def extracted_put(self, cache_key, facts):
+        with self.db:
+            self.db.execute('INSERT OR REPLACE INTO organizer_extraction_cache VALUES (?,?)', (cache_key, canonical(facts)))
+
     def observed(self, plan, facts, *, force=False):
         identity, now = key(plan), utcnow()
         self.db.execute('BEGIN IMMEDIATE')
         try:
             row = self.db.execute('SELECT * FROM organizer_work WHERE identity=?', (identity,)).fetchone()
             changed = row['digest'] != digest(facts)
-            requested = self.db.execute('SELECT 1 FROM organizer_refresh_requests WHERE identity=? LIMIT 1', (identity,)).fetchone()
+            requested = any(request['field_key'] in facts for request in self.db.execute(
+                'SELECT field_key FROM organizer_refresh_requests WHERE identity=? AND attempted_sequence IS NULL', (identity,)))
             if changed or force or requested:
                 sequence = row['sequence'] + 1
                 item = envelope(plan, facts, sequence, now)
                 self.db.execute('INSERT INTO organizer_observations VALUES (?,?,?)', (identity, sequence, canonical(item)))
                 self.db.execute("INSERT INTO organizer_outbox(identity,sequence,status) VALUES (?,?,'pending')", (identity, sequence))
+                for field in facts:
+                    self.db.execute('UPDATE organizer_refresh_requests SET attempted_sequence=? WHERE identity=? AND field_key=? AND requested_epoch<=?',
+                                    (sequence, identity, field, timestamp(now).timestamp()))
             else:
                 sequence, item = row['sequence'], None
             self.db.execute('''UPDATE organizer_work SET checked_at=?,changed_at=CASE WHEN ? THEN ? ELSE changed_at END,
@@ -171,7 +188,7 @@ class OrganizerStore:
             old = self.db.execute('SELECT requested_epoch FROM organizer_refresh_requests WHERE identity=? AND field_key=?', (identity, request['field_key'])).fetchone()
             if old and old['requested_epoch'] >= when:
                 return 'retained'
-            self.db.execute('INSERT OR REPLACE INTO organizer_refresh_requests VALUES (?,?,?,?)',
+            self.db.execute('INSERT OR REPLACE INTO organizer_refresh_requests(identity,field_key,requested_at,requested_epoch) VALUES (?,?,?,?)',
                             (identity, request['field_key'], request['requested_at'], when))
             self.db.execute('UPDATE organizer_work SET next_check=0 WHERE identity=?', (identity,))
         return 'queued'

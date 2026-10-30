@@ -201,6 +201,9 @@ def extract_page(page, body, recipe):
         if len(values) != 1:
             missing.append(field)
             continue
+        if any(term.casefold() not in values[0].casefold() for term in rule.get('required_text', [])):
+            missing.append(field)
+            continue
         try:
             value = validate_value(field, values[0])
         except ValueError:

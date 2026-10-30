@@ -2,6 +2,7 @@
 import copy
 import json
 import tempfile
+import sqlite3
 import time
 import unittest
 import os
@@ -54,6 +55,17 @@ class OrganizerTests(unittest.TestCase):
         # Offline fixtures must not sleep, but production minimum remains 1s.
         fetcher.domain_delay = 0
         return fetcher
+
+    def test_malformed_identity_is_rejected_before_fetch_or_delivery(self):
+        for identity in ('a' * 36, '-' * 36, '00000000-0000-0000-0000-00000000000-', self.p['organizer_id'].replace('-', '')):
+            bad_plan = dict(self.p, organizer_id=identity)
+            with self.assertRaises(ValueError):
+                validate_plan(bad_plan)
+            item = envelope(bad_plan, {'description': dict(value='Summary', source_url=self.p['pages'][0]['url'],
+                recipe='fixture-1', digest=digest('Summary'))}, 1, utcnow())
+            with self.assertRaises(ValueError):
+                validate_envelope(item)
+        self.assertEqual(self.requested, [])
 
     def test_initial_repeat_changed_and_restore_sequences(self):
         first = refresh(self.store, dry_run=False, fetcher=self.fetcher())
@@ -117,8 +129,21 @@ class OrganizerTests(unittest.TestCase):
         fetcher = self.fetcher(status=304)
         report = refresh(self.store, all_items=True, dry_run=False, fetcher=fetcher)
         self.assertEqual((report['not_modified'], report['cache_hits'], report['checked']), (1, 1, 2))
+        self.assertEqual((report['extractions'], report['extraction_cache_hits']), (0, 2))
         self.assertIn('If-None-Match', self.requested[-1][1])
         self.assertEqual(self.store.diagnostics()['organizers'], 2)
+
+    def test_extraction_cache_invalidates_on_recipe_rules_and_content(self):
+        self.assertEqual(refresh(self.store, fetcher=self.fetcher())['extractions'], 1)
+        self.assertEqual(refresh(self.store, fetcher=self.fetcher())['extraction_cache_hits'], 1)
+        changed = HTML.replace(b'Official program summary', b'Changed program summary')
+        self.assertEqual(refresh(self.store, fetcher=self.fetcher(changed))['extractions'], 1)
+        self.p['recipe_version'] = 'fixture-2'
+        self.store.register([self.p])
+        self.assertEqual(refresh(self.store, fetcher=self.fetcher())['extractions'], 1)
+        self.p['pages'][0]['rules']['description']['required_text'] = ['unpublished-context']
+        self.store.register([self.p])
+        self.assertEqual(refresh(self.store, fetcher=self.fetcher())['failed'], 1)
 
     def test_cross_sport_page_rejected_and_config_extension(self):
         p = plan('lacrosse')  # Test-only config, never a live registry mutation.
@@ -176,6 +201,15 @@ class OrganizerTests(unittest.TestCase):
             p['pages'][0]['url'] = 'https://playncs.com/'
             with self.assertRaises(RuntimeError):
                 self.store.register([p])
+        self.assertFalse(self.requested)
+
+    def test_noncanonical_host_cannot_bypass_existing_provider_gate(self):
+        for host in ('playncs.com.', 'playncs\u3002com'):
+            configured = copy.deepcopy(self.p)
+            configured['official_hosts'] = [host]
+            configured['pages'][0]['url'] = 'https://' + host + '/'
+            with self.assertRaises(ValueError):
+                validate_plan(configured)
         self.assertFalse(self.requested)
 
     def test_robots_and_redirect_guards(self):
@@ -282,6 +316,49 @@ class OrganizerTests(unittest.TestCase):
         accept(row)
         self.assertEqual(self.store.diagnostics()['refresh_requests'], 1)
 
+    def test_protected_request_stays_pending_without_needless_unchanged_delivery(self):
+        refresh(self.store, dry_run=False, fetcher=self.fetcher())
+        request = dict(organizer_id=self.p['organizer_id'], source_id=self.p['source_id'], field_key='description', requested_at=utcnow())
+        self.store.request_refresh(self.p['destination'], 'softball', request)
+        refresh(self.store, dry_run=False, fetcher=self.fetcher())
+        self.assertEqual(self.store.diagnostics()['observations'], 2)
+        for _ in range(2):
+            row = self.store.pending()[0]
+            item = json.loads(row['envelope'])
+            receipt = {k: v for k, v in item.items() if k not in ('field_candidates', 'schema_version', 'kind', 'observed_at')}
+            receipt.update(status='committed', fields={c['field_key']: {'outcome': 'protected', 'reason': 'manual value'} for c in item['field_candidates']})
+            self.store.receipt(row, receipt)
+        refresh(self.store, all_items=True, dry_run=False, fetcher=self.fetcher())
+        self.assertEqual(self.store.diagnostics()['observations'], 2)
+        self.assertEqual(self.store.pending(), [])
+        self.assertEqual(self.store.diagnostics()['refresh_requests'], 1)
+        self.assertEqual(self.store.db.execute('SELECT attempted_sequence FROM organizer_refresh_requests').fetchone()[0], 2)
+        # A new server epoch always creates a new fresh observation, while the
+        # old queued envelopes/keys remain independently retryable.
+        request['requested_at'] = utcnow()
+        self.store.request_refresh(self.p['destination'], 'softball', request)
+        refresh(self.store, dry_run=False, fetcher=self.fetcher())
+        self.assertEqual(self.store.diagnostics()['observations'], 3)
+
+    def test_request_attempt_migration_preserves_legacy_epoch(self):
+        legacy_path = Path(self.temp.name) / 'legacy.sqlite3'
+        legacy = sqlite3.connect(legacy_path)
+        try:
+            legacy.execute('CREATE TABLE organizer_refresh_requests(identity TEXT NOT NULL,field_key TEXT NOT NULL,requested_at TEXT NOT NULL,requested_epoch REAL NOT NULL,PRIMARY KEY(identity,field_key))')
+            legacy.execute('INSERT INTO organizer_refresh_requests VALUES (?,?,?,?)', (key(self.p), 'description', '2026-10-30T00:00:00+00:00', 1793318400))
+            legacy.commit()
+        finally:
+            legacy.close()
+        migrated = OrganizerStore(legacy_path)
+        try:
+            row = migrated.db.execute('SELECT * FROM organizer_refresh_requests').fetchone()
+            self.assertEqual(row['identity'], key(self.p))
+            self.assertEqual(row['requested_at'], '2026-10-30T00:00:00+00:00')
+            self.assertEqual(row['requested_epoch'], 1793318400)
+            self.assertIsNone(row['attempted_sequence'])
+        finally:
+            migrated.close()
+
     def test_request_poll_paginates_resumes_and_never_creates_unknown_organizer(self):
         request = dict(organizer_id=self.p['organizer_id'], source_id=self.p['source_id'], field_key='description', requested_at=utcnow())
         class Response:
@@ -329,6 +406,38 @@ class OrganizerTests(unittest.TestCase):
             self.assertEqual(poll_refresh_requests(self.store, config, session=session, dry_run=False)['deferred'], 1)
         self.assertEqual(session.calls, 1)
         self.assertGreater(self.store.db.execute('SELECT retry_at FROM organizer_poll_backoff').fetchone()[0], time.time() + 295)
+
+    def test_online_backup_restores_receipts_target_binding_requests_and_next_sequence(self):
+        refresh(self.store, dry_run=False, fetcher=self.fetcher())
+        row = self.store.pending()[0]
+        item = json.loads(row['envelope'])
+        receipt = {k: v for k, v in item.items() if k not in ('field_candidates', 'schema_version', 'kind', 'observed_at')}
+        receipt.update(status='committed', fields={c['field_key']: {'outcome': 'protected', 'reason': 'manual value'} for c in item['field_candidates']})
+        self.store.bind(self.p['destination'], 'https://receiver.example.test/api/acquisition/organizers')
+        self.store.receipt(row, receipt)
+        self.store.request_refresh(self.p['destination'], 'softball', dict(organizer_id=self.p['organizer_id'], source_id=self.p['source_id'],
+                                   field_key='description', requested_at=utcnow()))
+        with self.store.db:
+            self.store.db.execute('INSERT INTO organizer_poll_cursors VALUES (?,?)', (self.p['destination'], 'retained-cursor'))
+            self.store.db.execute('INSERT INTO organizer_poll_backoff VALUES (?,?,?)', (self.p['destination'], time.time() + 300, 'SyntheticThrottle'))
+        backup_path = Path(self.temp.name) / 'restored.sqlite3'
+        backup = sqlite3.connect(backup_path)
+        try:
+            self.store.db.backup(backup)
+        finally:
+            backup.close()
+        restored = OrganizerStore(backup_path)
+        try:
+            self.assertEqual(restored.diagnostics(), self.store.diagnostics())
+            self.assertEqual(json.loads(restored.db.execute('SELECT receipt FROM organizer_outbox').fetchone()[0]), receipt)
+            with self.assertRaises(ValueError):
+                restored.bind(self.p['destination'], 'https://other.example.test/api/acquisition/organizers')
+            refresh(restored, dry_run=False, fetcher=Fetcher(restored, request=self.fetcher().request, domain_delay=1))
+            self.assertEqual(restored.pending()[0]['sequence'], 2)
+            self.assertEqual(self.store.diagnostics()['observations'], 1)
+            self.assertEqual(restored.db.execute('SELECT cursor FROM organizer_poll_cursors').fetchone()[0], 'retained-cursor')
+        finally:
+            restored.close()
 
 
 if __name__ == '__main__':

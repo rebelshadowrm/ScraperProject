@@ -59,7 +59,11 @@ request forces a new observation after a successful source check even if content
 is unchanged. The receiver clears only fresh eligible applied/unchanged markers
 inside its receipt transaction. Old exact receipts cannot clear newer requests;
 failed/protected/stale/review fields remain outstanding. Local requests clear
-only for matching applied/unchanged receipts observed after their epoch.
+only for matching applied/unchanged receipts observed after their epoch. A field
+epoch forces one fresh observation; its attempted sequence survives restarts.
+Protected/review requests remain pending without sending unchanged content on
+every later check. A new epoch or source-content change can produce another
+observation; `--force-observation` also retries after a fresh permitted read.
 
 # Source plans
 
@@ -70,6 +74,9 @@ Each plan has `organizer_id`, `sport`, `destination`, `source_id`,
 is a registry key, never an assumed numeric ID. Page entries have an exact HTTPS
 URL, purpose, explicit `sport_scope` list and field `rules`. A rule has a CSS
 selector, optional attribute (`content` or `href`) and optional `strip_prefix`.
+An optional `required_text` list holds up to eight bounded literal context terms;
+all must still be present after whitespace normalization. Use it to reject a
+repurposed paragraph even if its old CSS selector survives a redesign.
 Unambiguous identical matches are deduplicated; distinct or missing matches
 hold the organizer for recipe review. No absent fact clears a value. `current`
 and `authority` are preview snapshots, never receiver authorization.
@@ -88,14 +95,19 @@ conditional headers and per-domain delays. Robots errors fail closed except
 404. There are no inline network retries: failures use durable backoff and
 Retry-After domain cooldown. Discovery is separate recipe-authoring work; a
 failed selector is held rather than triggering an unbounded link crawl.
+Successful extraction is cached by source URL, normalized body digest, complete
+rules, recipe version and extractor version. HTTP/source revalidation and access
+checks precede reuse. Content or rule changes miss the cache; failed extraction
+never becomes a successful cached empty result. Source hostnames must use their
+canonical ASCII/Punycode form without a trailing DNS dot, preserving source gates.
 
 # Commands
 
 Use the project virtual environment. Keep inventory and configuration under
 ignored Delivery. Default refresh bounds are ten organizers, twelve requests,
 4 MB total, 1 MB per page and 90 seconds. Count robots and redirects as requests.
-Dry-run may update page cache/cooldown/temporary leases; it never adds organizer
-observations, advances successful work checkpoints or sends data.
+Dry-run may update page/extraction caches, cooldowns and temporary leases; it never
+adds organizer observations, advances successful work checkpoints or sends data.
 
 ```powershell
 python scripts/organizer_refresh.py plan --inventory Delivery/organizers/inventory.json --state Delivery/organizers/organizers.sqlite3
@@ -122,6 +134,11 @@ Use SQLite's backup API for durable state including receipts and source history;
 never reset sequences against an existing receiver. A database lease prevents
 overlap across refresh/delivery, with expiry beyond the bounded run deadline.
 After an interrupted run, wait for lease expiry and resume unchanged state.
+
+For an offline queue/cache measurement, run
+`python scripts/benchmark_organizer_refresh.py --count 10000 --batch 200 --report Tests/organizer-benchmark.json`.
+This uses injected source fixtures, reports extraction/cache work separately and
+does not measure live source capacity or production throughput.
 
 # Disabled Windows Task Scheduler definition
 

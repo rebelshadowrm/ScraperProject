@@ -50,6 +50,7 @@ def main():
                 refresh_seconds=round(queried - registered, 3),
                 filtered_due_seconds=round(time.monotonic() - queried, 3), filtered_due_count=len(selected),
                 fixture_requests=report['requests'], shared_cache_hits=report['cache_hits'],
+                extractions=report['extractions'], extraction_cache_hits=report['extraction_cache_hits'],
                 checked=report['checked'], observations=store.diagnostics()['observations'])
         finally:
             store.close()

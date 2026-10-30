@@ -17,8 +17,8 @@ guess identity from a name or a platform domain. Review recipes before setting
 `recipe_status=verified`; public contact permission is separate from fetch access.
 Do not change provider permission settings to make this workflow pass.
 
-Run `python -m unittest discover -s test_suite -p test_organizer_refresh.py -v`
-and `test_independent_delivery.py`. The Unicode v1 envelope fixture must also pass
+Run `python -m unittest discover -s test_suite -p test_organizer_refresh.py -v`,
+`test_organizer_about_recipes.py` and `test_independent_delivery.py`. The Unicode v1 envelope fixture must also pass
 the companion website's organizer contract tests. Keep pilot evidence and local
 state under ignored `Tests/`, `Delivery/` or `docs/internal/`. No recurring live
 activation, shared migration or deployment is implied by a successful test.

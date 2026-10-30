@@ -1,0 +1,26 @@
+[
+  {
+    "source_url": "https://texaschampionships.com/",
+    "fetched_at": "2026-10-30T19:24:49.649836+00:00",
+    "recipe": "official-footer-about-v2",
+    "selector": "footer .wrap > div:first-child > p:first-of-type",
+    "required_text": [
+      "USSSA",
+      "2014"
+    ],
+    "html": "<html><footer><div class=\"wrap\"><div><p>Host of the USSSA Southern Nationals since 2014. Tournaments across Texas, Oklahoma, Louisiana, Arkansas and New Mexico.</p></div><div><p>Fixture copyright note</p></div></div></footer></html>",
+    "expected_digest": "f68d5a7cbb4493f72f834d8a6ab54e8c368abff4d94e340486272bb4babcdfb2"
+  },
+  {
+    "source_url": "https://www.playntfca.org/",
+    "fetched_at": "2026-10-30T19:24:52.827804+00:00",
+    "recipe": "official-footer-about-v2",
+    "selector": "footer.footer .row > .col-lg-4:first-child > p.mt-4.text-white-50:first-of-type",
+    "required_text": [
+      "fastpitch",
+      "coaches"
+    ],
+    "html": "<html><footer class=\"footer\"><div class=\"row\"><div class=\"col-lg-4\"><p class=\"mt-4 text-white-50\">Promoting the game of fastpitch by providing coaches & athletes support & resources to improve skills, training & competition.</p></div><div class=\"col-lg-4\"><p>Other fixture content</p></div></div></footer></html>",
+    "expected_digest": "f879baf77304f7c6e4d199e43fc7bbd09d0630ba30f8036513922f70e70a4219"
+  }
+]

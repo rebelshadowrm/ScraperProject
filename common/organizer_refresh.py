@@ -3,7 +3,7 @@ import json
 import time
 from urllib.parse import urlsplit
 
-from common.organizer_contract import CONTACT_FIELDS, key, validate_plan
+from common.organizer_contract import CONTACT_FIELDS, digest, key, validate_plan
 from common.organizer_source import Fetcher, SourceFailure, extract_page
 
 
@@ -33,7 +33,7 @@ def refresh(store, *, limit=10, sport=None, source=None, organizer=None, dry_run
     if not 1 <= limit <= 200 or not 1 <= request_budget <= 100 or not 1 <= seconds <= 120:
         raise ValueError('Organizer count/request/time bounds exceeded')
     started = time.monotonic()
-    report = dict(dry_run=dry_run, checked=0, changed=0, failed=0, deferred=0, deliveries=0, protected_fields=0,
+    report = dict(dry_run=dry_run, checked=0, changed=0, failed=0, deferred=0, deliveries=0, extractions=0, extraction_cache_hits=0, protected_fields=0,
                   review_fields=0, preview=[], errors=[])
     # Lease outlives the strictly bounded run plus worst-case final socket read.
     with store.lease(seconds=seconds + 30):
@@ -48,7 +48,15 @@ def refresh(store, *, limit=10, sport=None, source=None, organizer=None, dry_run
                 facts = {}
                 for page in plan['pages']:
                     url, body = fetcher.page(page['url'], {p['url'] for p in plan['pages']})
-                    observed = extract_page(dict(page, url=url), body, plan['recipe_version'])
+                    cache_key = digest(dict(engine=1, url=url, body_digest=digest(body.replace('\r\n', '\n')),
+                                            recipe=plan['recipe_version'], rules=page['rules']))
+                    observed = store.extracted_get(cache_key)
+                    if observed is None:
+                        observed = extract_page(dict(page, url=url), body, plan['recipe_version'])
+                        store.extracted_put(cache_key, observed)
+                        report['extractions'] += 1
+                    else:
+                        report['extraction_cache_hits'] += 1
                     for field, value in observed.items():
                         if field in facts and facts[field]['value'] != value['value']:
                             raise SourceFailure('Conflicting planned pages require field-source review')
@@ -60,7 +68,6 @@ def refresh(store, *, limit=10, sport=None, source=None, organizer=None, dry_run
                             and (f not in CONTACT_FIELDS or plan['permission'].get('public_contacts') is True)}
                 # Retain blocked proposals in preview, not in an actionable envelope.
                 if eligible:
-                    from common.organizer_contract import digest
                     changed = row['digest'] != digest(eligible)
                     report['changed'] += int(changed)
                     if not dry_run:

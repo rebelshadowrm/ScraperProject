@@ -1,12 +1,11 @@
 """Organizer observation v1. No event, publication, or ownership mutations.
 
-This is a proposal contract until the website integration owner accepts it.
+Version 1 is agreed with the companion receiver; deployment is independent.
 Field ownership is deliberately absent: only the receiver may decide authority.
 """
 import hashlib
 import json
 import re
-import uuid
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
@@ -17,6 +16,7 @@ FIELD_LIMITS = {
 }
 CONTACT_FIELDS = {'contactEmail', 'contactPhone'}
 OUTCOMES = {'applied', 'unchanged', 'protected', 'invalid', 'review_required', 'stale'}
+ORGANIZER_ID = re.compile(r'[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}', re.I)
 # Existing source switches also cover organizer reads on these official hosts;
 # omitting an optional provider label must never bypass a gated source.
 GATED_SOURCE_DOMAINS = {'playncs.com': 'ncs_fastpitch', 'topgunstats.com': 'topgun_sports'}
@@ -44,6 +44,7 @@ def timestamp(value):
 def public_url(value, hosts=None):
     parsed = urlsplit(value)
     if (parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password
+            or not parsed.hostname.isascii() or parsed.hostname.endswith('.')
             or parsed.port not in (None, 443) or parsed.fragment
             or (hosts is not None and parsed.hostname.lower() not in hosts)):
         raise ValueError('Expected an allowlisted public HTTPS URL')
@@ -74,6 +75,8 @@ def validate_plan(plan):
                 'official_hosts', 'pages', 'recipe_version', 'recipe_status', 'permission', 'current', 'authority'}
     if not required <= plan.keys() or not all(plan[k] for k in required - {'current', 'authority'}):
         raise ValueError('Incomplete organizer source plan')
+    if not isinstance(plan['organizer_id'], str) or not ORGANIZER_ID.fullmatch(plan['organizer_id']):
+        raise ValueError('Invalid organizer identity')
     if not re.fullmatch(r'[a-z][a-z0-9_-]{0,63}', plan['sport']):
         raise ValueError('Sport must be a configured registry key')
     if plan['permission'].get('fetch') is not True or not plan['permission'].get('evidence'):
@@ -95,6 +98,10 @@ def validate_plan(plan):
                 raise ValueError('Unsupported field or missing deterministic selector')
             if rule.get('attribute') not in (None, 'content', 'href'):
                 raise ValueError('Unsupported extraction attribute')
+            required_text = rule.get('required_text', [])
+            if (not isinstance(required_text, list) or len(required_text) > 8
+                    or any(not isinstance(term, str) or not term.strip() or len(term) > 120 for term in required_text)):
+                raise ValueError('Required source context must be a bounded list of literal terms')
     gates = {plan['provider_gate']} if plan.get('provider_gate') else set()
     for page in plan['pages']:
         host = public_url(page['url']).hostname
@@ -131,7 +138,8 @@ def validate_envelope(item):
         raise ValueError('Invalid organizer envelope version or properties')
     if type(item['sequence']) is not int or item['sequence'] < 1:
         raise ValueError('Invalid sequence')
-    uuid.UUID(item['organizer_id'])
+    if not isinstance(item['organizer_id'], str) or not ORGANIZER_ID.fullmatch(item['organizer_id']):
+        raise ValueError('Invalid organizer identity')
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', item['source_id']):
         raise ValueError('Invalid source identity')
     timestamp(item['observed_at'])

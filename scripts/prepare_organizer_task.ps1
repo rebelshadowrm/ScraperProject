@@ -19,7 +19,9 @@ $action = New-ScheduledTaskAction -Execute $pythonExecutable -Argument $argument
 $trigger = New-ScheduledTaskTrigger -Daily -At '03:30'
 $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 3)
 $settings.Enabled = $false
-$principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType S4U -RunLevel Limited
+# Password logon supports the task's network access. This exports a disabled
+# definition only; registration credentials belong in Windows' secure UI later.
+$principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Password -RunLevel Limited
 $definition = New-ScheduledTask -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Description 'Disabled bounded organizer acquisition only. Website delivery has independent configuration and receipts.'
 New-Item -ItemType Directory -Path (Split-Path -Parent $outputPath) -Force | Out-Null
 $definition | Export-ScheduledTask | Set-Content -LiteralPath $outputPath -Encoding UTF8

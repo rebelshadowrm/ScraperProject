@@ -211,6 +211,14 @@ this private captured-pilot case without those explicit inputs.
 exports a disabled daily 03:30 local-time acquisition-only task with absolute
 paths, working directory, IgnoreNew and a three-minute outer limit. It neither
 registers nor enables it. Keep the host in Central Standard Time with DST.
+The definition uses Password logon for unattended network access; Windows asks
+for registration credentials later. Do not select S4U/"Do not store password":
+[Microsoft documents its network restriction](https://learn.microsoft.com/en-us/windows/win32/api/taskschd/ne-taskschd-task_logon_type).
+Keep the task disabled while the owner imports it through Windows Task Scheduler,
+configures the intended account and batch-logon/network access, and enters that
+account's credential through Windows' secure dialog. No password belongs in XML,
+scripts, command arguments or reports. Validate account-scoped dependencies and
+environment in isolation before the separately authorized activation.
 Review source rules, recipient contract, permissions and receiver acceptance
 first. Installation and enablement remain owner-controlled steps; no second
 hosted scheduler is created. Delivery remains independent and requires its own

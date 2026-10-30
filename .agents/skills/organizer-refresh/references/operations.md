@@ -80,7 +80,10 @@ allowed fields/hosts are server-managed, never collector authority. Latest
 candidates remain in observation receipts separately from effective values.
 Returning a field to automatic mode must preserve its current value, set a
 server epoch and queue a fresh fetch. The companion owner API implements the
-epoch; its candidate/source UI and schema installation remain pending.
+epoch. The canonical owner and T0 controls expose current values, retained source
+candidates, explicit manual keeps and fresh-check requests. Local compiled browser
+acceptance must cover both sports; backend flags alone do not prove these controls.
+Shared schema installation and hosted rollout remain with the integration owner.
 `--force-observation` can generate a new sequence after a fresh permitted read
 despite an unchanged digest and prior protected receipts. It is not an overwrite
 permission and the receiver still checks freshness, authority and source time.

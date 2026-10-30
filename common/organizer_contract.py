@@ -75,7 +75,7 @@ def validate_value(field, value):
     return value
 
 
-def validate_plan(plan):
+def validate_plan(plan, *, allow_disabled=False):
     required = {'organizer_id', 'sport', 'destination', 'source_id', 'identity_evidence',
                 'official_hosts', 'pages', 'recipe_version', 'recipe_status', 'permission', 'current', 'authority'}
     if not required <= plan.keys() or not all(plan[k] for k in required - {'current', 'authority'}):
@@ -88,7 +88,7 @@ def validate_plan(plan):
         raise ValueError('One evidence page per profileDetails source mapping; use distinct source plans for additional pages')
     if not re.fullmatch(r'[a-z][a-z0-9_-]{0,63}', plan['sport']):
         raise ValueError('Sport must be a configured registry key')
-    if plan['permission'].get('fetch') is not True or not plan['permission'].get('evidence'):
+    if (plan['permission'].get('fetch') is not True and not (allow_disabled and plan['permission'].get('fetch') is False)) or not plan['permission'].get('evidence'):
         raise ValueError('Source access unresolved; no fetch permitted')
     if plan['recipe_status'] not in ('review', 'verified'):
         raise ValueError('Recipe needs an inspectable review/verified state')
@@ -114,6 +114,8 @@ def validate_plan(plan):
             if (not isinstance(required_text, list) or len(required_text) > 8
                     or any(not isinstance(term, str) or not term.strip() or len(term) > 120 for term in required_text)):
                 raise ValueError('Required source context must be a bounded list of literal terms')
+    if plan['permission'].get('fetch') is False:
+        return plan
     gates = {plan['provider_gate']} if plan.get('provider_gate') else set()
     for page in plan['pages']:
         host = public_url(page['url']).hostname

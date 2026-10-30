@@ -65,6 +65,13 @@ revision, observation_id and idempotency_key. `fields` accounts for every
 candidate using `applied`, `unchanged`, `protected`, `invalid`, `review_required`
 or `stale`, each with a reason. Received is not applied. Invalid/malformed or
 missing receipts stay retryable using the exact same envelope and key.
+Delivery also rechecks the current source plan, provider gates, planned evidence
+pages, reviewed recipe and source contact permission. Revoked payloads enter a
+durable policy_hold with no receipt/acknowledgement. Permitted later observations
+can continue independently. Retry reevaluates a bounded number of holds after a
+five-minute cooldown and preserves the exact original envelope/key if released;
+the receiver still rejects stale or manually protected fields. An explicit
+`permission.fetch:false` inventory update is retained as an opt-out, never fetched.
 
 The receiver locks the organization and checks existing `fieldSources` at commit.
 Human modes, including blanks, win. Unknown provenance, value/provenance mismatch
@@ -183,6 +190,20 @@ For an offline queue/cache measurement, run
 `python scripts/benchmark_organizer_refresh.py --count 10000 --batch 200 --report Tests/organizer-benchmark.json`.
 This uses injected source fixtures, reports extraction/cache work separately and
 does not measure live source capacity or production throughput.
+Add `--profile-details` to include v2 business-contact/social recipes. Successful
+profile extraction is cached by body, recipe, rules, allowed hosts and contact
+permission; source access and HTTP checks still precede reuse. Failed group
+recipes are not cached as successful empty results.
+
+For an already authorized captured pilot, set the companion test environment
+`ORGANIZER_SCRAPER_ROOT` to this checkout and `ORGANIZER_PILOT_ROOT` to its ignored
+capture directory. The latter contains v2-inventory.json, current-profile-snapshot.json,
+v2-preview.json and the original state.sqlite3 page cache. Run the companion
+`tests/integration/organizer-profile-v2.test.ts`; its extra bounded replay test
+uses normal Python extraction/queue/delivery against a disposable receiver,
+preserves original source check times and makes no new source requests. It must
+not load hosted credentials or use a shared database. Ordinary CI does not claim
+this private captured-pilot case without those explicit inputs.
 
 # Disabled Windows Task Scheduler definition
 

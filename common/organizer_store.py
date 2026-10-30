@@ -79,7 +79,7 @@ class OrganizerStore:
     def register(self, plans):
         identities = set()
         for plan in plans:
-            validate_plan(plan)
+            validate_plan(plan, allow_disabled=True)
             if key(plan) in identities:
                 raise ValueError('Duplicate destination organizer/source identity')
             identities.add(key(plan))
@@ -144,7 +144,7 @@ class OrganizerStore:
         where = ' WHERE ' + ' AND '.join(terms) if terms else ''
         rows = self.db.execute('''SELECT p.identity,p.first_seen_at,p.last_checked_at,p.body
             FROM organizer_review_proposals p JOIN organizer_work w ON w.identity=p.identity'''
-            + where + ' ORDER BY p.identity,p.proposal_id LIMIT ?', [*values, limit + 1]).fetchall()
+            + where + ' ORDER BY p.last_checked_at DESC,p.identity,p.proposal_id LIMIT ?', [*values, limit + 1]).fetchall()
         holds = self.db.execute('''SELECT p.identity,p.body FROM organizer_review_holds p
             JOIN organizer_work w ON w.identity=p.identity''' + where
             + ' ORDER BY p.identity,p.kind,p.source_url LIMIT ?', [*values, limit + 1]).fetchall()
@@ -244,6 +244,20 @@ class OrganizerStore:
         with self.db:
             self.db.execute('UPDATE organizer_outbox SET attempts=attempts+1,error=?,retry_at=? WHERE identity=? AND sequence=?',
                             (str(error)[:400], time.time() + max(60, delay), row['identity'], row['sequence']))
+
+    def policy_hold(self, row, reason):
+        with self.db:
+            self.db.execute("UPDATE organizer_outbox SET status='policy_hold',error=?,retry_at=? WHERE identity=? AND sequence=?",
+                            (reason, time.time() + 300, row['identity'], row['sequence']))
+
+    def policy_holds_due(self, limit=10):
+        return list(self.db.execute('''SELECT o.*,r.envelope FROM organizer_outbox o JOIN organizer_observations r
+            USING(identity,sequence) WHERE o.status='policy_hold' AND o.retry_at<=? ORDER BY o.retry_at,o.identity,o.sequence LIMIT ?''', (time.time(), limit)))
+
+    def release_policy_hold(self, row):
+        with self.db:
+            self.db.execute("UPDATE organizer_outbox SET status='pending',retry_at=0,error=NULL WHERE identity=? AND sequence=? AND status='policy_hold'",
+                            (row['identity'], row['sequence']))
 
     def diagnostics(self):
         return dict(organizers=self.db.execute('SELECT count(*) FROM organizer_work').fetchone()[0],

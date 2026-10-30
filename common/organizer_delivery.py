@@ -7,7 +7,7 @@ import time
 from urllib.parse import urlsplit
 
 import requests
-from common.organizer_contract import FIELD_LIMITS, ORGANIZER_ID, timestamp, validate_envelope
+from common.organizer_contract import FIELD_LIMITS, ORGANIZER_ID, public_url, timestamp, validate_envelope, validate_plan
 from common.organizer_source import retry_after
 
 
@@ -28,16 +28,30 @@ def deliver(store, config, *, limit=10, dry_run=True, session=None, allow_loopba
     if not 1 <= limit <= 10 or config.get('protocol') not in ('organizer_observation.v1', 'organizer_observation.v2'):
         raise ValueError('Bounded supported organizer delivery configuration required')
     report = dict(attempted=0, received=0, failed=0, disabled=0, applied=0, unchanged=0,
-                  protected=0, invalid=0, review_required=0, stale=0, dry_run=dry_run)
+                  protected=0, invalid=0, review_required=0, stale=0, policy_held=0, dry_run=dry_run)
     own = session is None
     session = session or requests.Session()
     session.trust_env = False
     deadline = time.monotonic() + 90
     try:
         with store.lease(seconds=120):
+            if not dry_run:
+                for held in store.policy_holds_due(limit):
+                    reason = delivery_policy_hold(store, held, validate_envelope(json.loads(held['envelope'])))
+                    if reason:
+                        store.policy_hold(held, reason)
+                        report['policy_held'] += 1
+                    else:
+                        store.release_policy_hold(held)
             rows = store.pending(limit)
             for row in rows:
                 item = validate_envelope(json.loads(row['envelope']))
+                reason = delivery_policy_hold(store, row, item)
+                if reason:
+                    report['policy_held'] += 1
+                    if not dry_run:
+                        store.policy_hold(row, reason)
+                    continue
                 if item['schema_version'] == 2 and config['protocol'] != 'organizer_observation.v2':
                     report['disabled'] += 1
                     continue
@@ -89,6 +103,29 @@ def deliver(store, config, *, limit=10, dry_run=True, session=None, allow_loopba
     finally:
         if own:
             session.close()
+
+
+def delivery_policy_hold(store, row, item):
+    """Current source permissions still apply to retained, unsent observations.
+    A hold is not a delivery receipt and does not discard an unknown outcome.
+    """
+    from common.organizer_refresh import contact_bearing
+    current = store.db.execute('SELECT plan FROM organizer_work WHERE identity=?', (row['identity'],)).fetchone()
+    if current is None:
+        return 'Current source inventory is unavailable'
+    try:
+        plan = validate_plan(json.loads(current['plan']))
+        if plan['recipe_status'] != 'verified':
+            return 'Current source recipe requires review'
+        for fact in item['field_candidates']:
+            public_url(fact['source_url'], plan['official_hosts'])
+            if fact['source_url'] not in {page['url'] for page in plan['pages']}:
+                return 'Observation page is no longer planned for this source'
+            if contact_bearing(plan, fact['field_key'], fact['value']) and plan['permission'].get('public_contacts') is not True:
+                return 'Current organizer-profile source contact permission is blocked'
+    except (ValueError, RuntimeError, PermissionError):
+        return 'Current source access or official mapping requires review'
+    return None
 
 
 def poll_refresh_requests(store, config, *, limit=10, max_pages=3, dry_run=True, session=None, allow_loopback=False):

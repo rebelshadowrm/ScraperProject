@@ -190,8 +190,10 @@ class OrganizerTests(unittest.TestCase):
     def test_permission_revoked_before_refresh(self):
         p = copy.deepcopy(self.p)
         p['permission']['fetch'] = False
-        with self.assertRaises(ValueError):
-            self.store.register([p])
+        self.store.register([p])
+        report = refresh(self.store, dry_run=False, fetcher=self.fetcher())
+        self.assertEqual(report['failed'], 1)
+        self.assertEqual(json.loads(self.store.db.execute('SELECT plan FROM organizer_work').fetchone()[0])['permission']['fetch'], False)
         p = dict(self.p, provider_gate='ncs_fastpitch')
         with patch('common.softball_access.require_access', side_effect=RuntimeError('permission blocked')):
             with self.assertRaises(RuntimeError):
@@ -203,6 +205,46 @@ class OrganizerTests(unittest.TestCase):
                 self.store.register([p])
         self.assertFalse(self.requested)
 
+    def test_revoked_contact_permission_holds_unsent_payload_without_ack_or_starving_allowed_updates(self):
+        refresh(self.store, dry_run=False, fetcher=self.fetcher())
+        original = json.loads(self.store.pending()[0]['envelope'])
+        self.p['permission']['public_contacts'] = False
+        self.store.register([self.p])
+        refresh(self.store, all_items=True, dry_run=False, fetcher=self.fetcher())
+        class Response:
+            status_code = 200
+            headers = {}
+            def __init__(self, body): self.body = body
+            def __enter__(self): return self
+            def __exit__(self, *args): pass
+            def iter_content(self, size): yield json.dumps(self.body).encode()
+        class Session:
+            def __init__(self): self.calls = []
+            def post(self, endpoint, **kwargs):
+                item = kwargs['json']; self.calls.append(item)
+                receipt = {k: v for k, v in item.items() if k not in ('schema_version', 'kind', 'observed_at', 'field_candidates')}
+                receipt.update(status='committed', fields={fact['field_key']: dict(outcome='unchanged', reason='Synthetic receipt only') for fact in item['field_candidates']})
+                return Response(receipt)
+        session = Session()
+        config = dict(protocol='organizer_observation.v1', destinations={self.p['destination']: dict(enabled=True,
+            sport_key='softball', endpoint='https://receiver.example.test/api/acquisition/organizers', token_env='SYNTHETIC_ORGANIZER_TOKEN')})
+        with patch.dict(os.environ, SYNTHETIC_ORGANIZER_TOKEN='synthetic-test-only'):
+            held = deliver(self.store, config, session=session, dry_run=False)
+            self.assertEqual((held['policy_held'], held['attempted'], len(session.calls)), (1, 0, 0))
+            row = self.store.db.execute('SELECT * FROM organizer_outbox WHERE sequence=1').fetchone()
+            self.assertEqual(row['status'], 'policy_hold')
+            self.assertIsNone(row['receipt'])
+            allowed = deliver(self.store, config, session=session, dry_run=False)
+            self.assertEqual(allowed['received'], 1)
+            self.assertEqual([fact['field_key'] for fact in session.calls[0]['field_candidates']], ['description'])
+            self.p['permission']['public_contacts'] = True
+            self.store.register([self.p])
+            with self.store.db:
+                self.store.db.execute("UPDATE organizer_outbox SET retry_at=0 WHERE status='policy_hold'")
+            restored = deliver(self.store, config, session=session, dry_run=False)
+            self.assertEqual(restored['received'], 1)
+            self.assertEqual(session.calls[1]['idempotency_key'], original['idempotency_key'])
+
     def test_noncanonical_host_cannot_bypass_existing_provider_gate(self):
         for host in ('playncs.com.', 'playncs\u3002com'):
             configured = copy.deepcopy(self.p)
@@ -211,6 +253,19 @@ class OrganizerTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate_plan(configured)
         self.assertFalse(self.requested)
+
+    def test_provider_gate_is_rechecked_for_previously_queued_observations(self):
+        guarded = dict(self.p, provider_gate='ncs_fastpitch')
+        with patch('common.softball_access.require_access'):
+            self.store.register([guarded])
+            refresh(self.store, dry_run=False, fetcher=self.fetcher())
+        with patch('common.softball_access.require_access', side_effect=RuntimeError('permission revoked')):
+            with patch('requests.Session.post', side_effect=AssertionError('no delivery allowed')):
+                report = deliver(self.store, dict(protocol='organizer_observation.v1', destinations={}), dry_run=False)
+        self.assertEqual((report['policy_held'], report['attempted'], report['received']), (1, 0, 0))
+        saved = self.store.db.execute('SELECT status,receipt FROM organizer_outbox').fetchone()
+        self.assertEqual(saved['status'], 'policy_hold')
+        self.assertIsNone(saved['receipt'])
 
     def test_robots_and_redirect_guards(self):
         def request(url, headers, timeout):

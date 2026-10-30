@@ -17,6 +17,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--count', type=int, default=10000)
     parser.add_argument('--batch', type=int, default=200)
+    parser.add_argument('--profile-details', action='store_true', help='Include synthetic v2 business-contact and social group extraction')
     parser.add_argument('--report', type=Path, required=True)
     args = parser.parse_args()
     if not 1 <= args.count <= 100000 or not 1 <= args.batch <= 200:
@@ -34,23 +35,34 @@ def main():
                     permission=dict(fetch=True, evidence='No network; injected fixture transport'), current={}, authority={'description': 'automatic'},
                     pages=[dict(url='https://official.example.test/about', purpose='Synthetic common official page', sport_scope=[sport],
                                 rules={'description': {'selector': 'main p'}})]))
+                if args.profile_details:
+                    plans[-1]['observation_version'] = 2
+                    plans[-1]['permission']['public_contacts'] = True
+                    plans[-1]['authority']['profileDetails'] = 'automatic'
+                    plans[-1]['pages'][0]['review_rules'] = dict(
+                        contacts=dict(selector='article.business', purpose='organization_business_contacts', fields={
+                            'name': {'selector': 'b'}, 'role': {'selector': 'span'},
+                            'email': {'selector': 'a', 'attribute': 'href', 'strip_prefix': 'mailto:'}}),
+                        social_links=dict(selector='footer a', attribute='href'))
             store.register(plans)
             registered = time.monotonic()
             def request(url, headers, timeout):
                 if url.endswith('/robots.txt'):
                     return 200, {}, b'User-agent: *\nAllow: /'
-                return 200, {'content-type': 'text/html'}, b'<html><main><p>Synthetic organization summary</p></main></html>'
+                return 200, {'content-type': 'text/html'}, b'<html><main><p>Synthetic organization summary</p><article class="business"><b>Fixture Office</b><span>Office coordinator</span><a href="mailto:fixture@example.test">Email</a></article><footer><a href="https://x.com/synthetic-fixture">X</a></footer></main></html>'
             fetcher = Fetcher(store, request=request)
             fetcher.domain_delay = 0
             report = refresh(store, dry_run=False, limit=args.batch, fetcher=fetcher)
             queried = time.monotonic()
             selected = store.due(sport='softball', limit=args.batch)
             result = dict(kind='synthetic_offline_only', inventory=args.count, batch=args.batch,
+                profile_details=args.profile_details,
                 live_requests=0, register_seconds=round(registered - started, 3),
                 refresh_seconds=round(queried - registered, 3),
                 filtered_due_seconds=round(time.monotonic() - queried, 3), filtered_due_count=len(selected),
                 fixture_requests=report['requests'], shared_cache_hits=report['cache_hits'],
                 extractions=report['extractions'], extraction_cache_hits=report['extraction_cache_hits'],
+                profile_extractions=report['profile_extractions'], profile_extraction_cache_hits=report['profile_extraction_cache_hits'],
                 checked=report['checked'], observations=store.diagnostics()['observations'])
         finally:
             store.close()

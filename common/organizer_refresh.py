@@ -46,7 +46,8 @@ def refresh(store, *, limit=10, sport=None, source=None, organizer=None, dry_run
     if not 1 <= limit <= 200 or not 1 <= request_budget <= 100 or not 1 <= seconds <= 120:
         raise ValueError('Organizer count/request/time bounds exceeded')
     started = time.monotonic()
-    report = dict(dry_run=dry_run, checked=0, changed=0, failed=0, deferred=0, deliveries=0, extractions=0, extraction_cache_hits=0, protected_fields=0,
+    report = dict(dry_run=dry_run, checked=0, changed=0, failed=0, deferred=0, deliveries=0, extractions=0, extraction_cache_hits=0,
+                  profile_extractions=0, profile_extraction_cache_hits=0, protected_fields=0,
                   review_fields=0, preview=[], errors=[], profile_proposals=[], proposal_holds=[])
     # Lease outlives the strictly bounded run plus worst-case final socket read.
     with store.lease(seconds=seconds + 30):
@@ -66,7 +67,19 @@ def refresh(store, *, limit=10, sport=None, source=None, organizer=None, dry_run
                         checked = store.cache_get(url)
                         if checked is None:
                             raise SourceFailure('Review proposals require retained source check evidence')
-                        reviewed = extract_profile_proposals(plan, dict(page, url=url), body, checked['checked_at'])
+                        review_key = digest(dict(engine=1, kind='profile_review', url=url, body_digest=digest(body.replace('\r\n', '\n')),
+                            recipe=plan['recipe_version'], rules=page['review_rules'], hosts=plan['official_hosts'],
+                            public_contacts=plan['permission'].get('public_contacts') is True))
+                        reviewed = store.extracted_get(review_key)
+                        if reviewed is None:
+                            reviewed = extract_profile_proposals(plan, dict(page, url=url), body, checked['checked_at'])
+                            report['profile_extractions'] += 1
+                            if not reviewed['holds']:
+                                store.extracted_put(review_key, reviewed)
+                        else:
+                            report['profile_extraction_cache_hits'] += 1
+                            for item in reviewed['proposals'] + reviewed['holds']:
+                                item['observed_at'] = checked['checked_at']
                         profile_proposals.extend(reviewed['proposals'])
                         report['profile_proposals'].extend(dict(identity=key(plan), **item) for item in reviewed['proposals'])
                         report['proposal_holds'].extend(dict(identity=key(plan), **item) for item in reviewed['holds'])

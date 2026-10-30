@@ -156,6 +156,14 @@ class ProposalTests(unittest.TestCase):
                 self.assertNotIn('Pat Smith', str(envelope))
                 self.assertEqual(store.diagnostics()['review_proposals'], 4)
                 self.assertEqual(store.due(), [])
+                repeat = refresh(store, all_items=True, dry_run=False, fetcher=fetcher())
+                self.assertEqual((repeat['profile_extractions'], repeat['profile_extraction_cache_hits']), (0, 1))
+                self.assertEqual(store.diagnostics()['observations'], 1)
+                self.plan['permission']['public_contacts'] = True
+                store.register([self.plan])
+                permission_change = refresh(store, all_items=True, dry_run=False, fetcher=fetcher())
+                self.assertEqual(permission_change['profile_extractions'], 1)
+                self.assertTrue(all(item['status'] == 'review_transport' for item in permission_change['profile_proposals'] if item['kind'] in ('contact_url', 'contacts')))
             finally:
                 store.close()
 

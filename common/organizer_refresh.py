@@ -5,6 +5,19 @@ from urllib.parse import urlsplit
 
 from common.organizer_contract import CONTACT_FIELDS, digest, key, validate_plan
 from common.organizer_source import Fetcher, SourceFailure, extract_page
+from common.organizer_proposals import extract_profile_proposals
+
+
+def contact_bearing(plan, field, value):
+    if field in CONTACT_FIELDS:
+        return True
+    if field == 'profileDetails':
+        current = plan['current'].get(field) or {}
+        if not isinstance(current, dict):
+            return True
+        return bool(value.get('contacts') or value.get('sourceLinks') or current.get('contacts')
+                    or isinstance(current.get('sourceLinks'), list) and any(isinstance(link, dict) and link.get('label') == 'Contact' for link in current['sourceLinks']))
+    return False
 
 
 def preview(plan, facts):
@@ -17,7 +30,7 @@ def preview(plan, facts):
             action = 'protected'
         elif authority != 'automatic':
             action = 'review_authority'
-        if field in CONTACT_FIELDS and plan['permission'].get('public_contacts') is not True:
+        if contact_bearing(plan, field, fact['value']) and plan['permission'].get('public_contacts') is not True:
             action = 'review_contact_permission'
         elif plan['recipe_status'] != 'verified':
             action = 'review_recipe'
@@ -34,7 +47,7 @@ def refresh(store, *, limit=10, sport=None, source=None, organizer=None, dry_run
         raise ValueError('Organizer count/request/time bounds exceeded')
     started = time.monotonic()
     report = dict(dry_run=dry_run, checked=0, changed=0, failed=0, deferred=0, deliveries=0, extractions=0, extraction_cache_hits=0, protected_fields=0,
-                  review_fields=0, preview=[], errors=[])
+                  review_fields=0, preview=[], errors=[], profile_proposals=[], proposal_holds=[])
     # Lease outlives the strictly bounded run plus worst-case final socket read.
     with store.lease(seconds=seconds + 30):
         fetcher = fetcher or Fetcher(store, request_budget=request_budget, byte_budget=byte_budget, seconds=seconds)
@@ -46,8 +59,26 @@ def refresh(store, *, limit=10, sport=None, source=None, organizer=None, dry_run
             try:
                 validate_plan(plan)  # permissions can be revoked after backfill
                 facts = {}
+                profile_proposals = []
                 for page in plan['pages']:
                     url, body = fetcher.page(page['url'], {p['url'] for p in plan['pages']})
+                    if page.get('review_rules'):
+                        checked = store.cache_get(url)
+                        if checked is None:
+                            raise SourceFailure('Review proposals require retained source check evidence')
+                        reviewed = extract_profile_proposals(plan, dict(page, url=url), body, checked['checked_at'])
+                        profile_proposals.extend(reviewed['proposals'])
+                        report['profile_proposals'].extend(dict(identity=key(plan), **item) for item in reviewed['proposals'])
+                        report['proposal_holds'].extend(dict(identity=key(plan), **item) for item in reviewed['holds'])
+                        if not dry_run:
+                            store.retain_proposals(plan, reviewed['proposals'], reviewed['holds'])
+                        if (plan.get('observation_version', 1) == 2 and plan['recipe_status'] == 'verified'
+                                and not any(item['kind'] != 'organization_name' for item in reviewed['holds'])):
+                            from common.organizer_profile_contract import group_from_proposals
+                            group = group_from_proposals(reviewed['proposals'], plan['permission'].get('public_contacts') is True)
+                            if group:
+                                facts['profileDetails'] = dict(value=group, source_url=url, recipe=plan['recipe_version'],
+                                    digest=digest(group), evidence='Deterministic source-backed group; individual evidence retained in review proposals')
                     cache_key = digest(dict(engine=1, url=url, body_digest=digest(body.replace('\r\n', '\n')),
                                             recipe=plan['recipe_version'], rules=page['rules']))
                     observed = store.extracted_get(cache_key)
@@ -61,17 +92,19 @@ def refresh(store, *, limit=10, sport=None, source=None, organizer=None, dry_run
                         if field in facts and facts[field]['value'] != value['value']:
                             raise SourceFailure('Conflicting planned pages require field-source review')
                         facts[field] = value
-                if not facts:
+                if not facts and not profile_proposals:
                     raise SourceFailure('No supported facts; last known values retained')
                 report['preview'].extend(preview(plan, facts))
                 eligible = {f: v for f, v in facts.items() if plan['recipe_status'] == 'verified'
-                            and (f not in CONTACT_FIELDS or plan['permission'].get('public_contacts') is True)}
+                            and (not contact_bearing(plan, f, v['value']) or plan['permission'].get('public_contacts') is True)}
                 # Retain blocked proposals in preview, not in an actionable envelope.
                 if eligible:
                     changed = row['digest'] != digest(eligible)
                     report['changed'] += int(changed)
                     if not dry_run:
                         store.observed(plan, eligible, force=force_observation)
+                elif not dry_run:
+                    store.checked_without_delivery(plan)
             except (ValueError, SourceFailure, OSError, RuntimeError) as exc:
                 report['failed'] += 1
                 report['errors'].append(dict(identity=key(plan), reason=str(exc)[:400]))

@@ -12,7 +12,7 @@ from common.organizer_delivery import deliver, poll_refresh_requests
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['plan', 'backfill', 'refresh', 'poll', 'retry', 'diagnostics'])
+    parser.add_argument('command', choices=['plan', 'backfill', 'refresh', 'poll', 'retry', 'diagnostics', 'proposals'])
     parser.add_argument('--inventory', type=Path)
     parser.add_argument('--state', type=Path, required=True)
     parser.add_argument('--report', type=Path)
@@ -46,6 +46,8 @@ def main(argv=None):
                              limit=args.limit, dry_run=args.dry_run)
         elif args.command in ('plan', 'diagnostics'):
             result = store.diagnostics()
+        elif args.command == 'proposals':
+            result = store.review_proposals(sport=args.sport, source=args.source, organizer=args.organizer, limit=args.limit)
         else:
             result = refresh(store, limit=args.limit, sport=args.sport, source=args.source,
                              organizer=args.organizer, dry_run=args.dry_run,
@@ -55,8 +57,11 @@ def main(argv=None):
         if args.report:
             args.report.parent.mkdir(parents=True, exist_ok=True)
             args.report.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding='utf-8')
-        print(json.dumps({k: v for k, v in result.items() if k not in ('preview', 'errors')}))
-        return 1 if any(result.get(field) for field in ('failed', 'disabled', 'deferred', 'review_fields', 'review_unknown_plan', 'review_missing_recipe')) else 0
+        hidden = ('preview', 'errors', 'profile_proposals', 'proposal_holds')
+        if args.command != 'proposals':
+            hidden += ('proposals',)
+        print(json.dumps({k: v for k, v in result.items() if k not in hidden}))
+        return 1 if any(result.get(field) for field in ('failed', 'disabled', 'deferred', 'review_fields', 'proposal_holds', 'profile_proposals', 'review_unknown_plan', 'review_missing_recipe')) else 0
     finally:
         store.close()
 

@@ -1,0 +1,157 @@
+"""Deterministic, review-only profile facts outside the agreed scalar transport.
+
+No network, source discovery crawl, authority changes or receiver envelope here.
+Contact rules must explicitly target public organization business-contact cards.
+Array order has no meaning: a future transport uses a documented field group.
+"""
+from urllib.parse import urljoin
+
+from bs4 import BeautifulSoup
+from common.organizer_contract import digest, public_url, timestamp, validate_plan, validate_value
+from common.organizer_profile_contract import official_social_label
+
+KINDS = {'organization_name', 'contact_url', 'social_links', 'contacts'}
+def validate_review_rules(rules):
+    if not isinstance(rules, dict) or not set(rules) <= KINDS:
+        raise ValueError('Unsupported profile review kind')
+    for kind, rule in rules.items():
+        if not isinstance(rule, dict) or not isinstance(rule.get('selector'), str) or not 1 <= len(rule['selector']) <= 300:
+            raise ValueError('Review rules need bounded deterministic selectors')
+        allowed = {'selector', 'required_text'}
+        if kind in ('contact_url', 'social_links'):
+            allowed.add('attribute')
+            if rule.get('attribute') != 'href':
+                raise ValueError('Review links require actual href evidence')
+        if kind == 'contacts':
+            allowed |= {'purpose', 'fields'}
+            if rule.get('purpose') != 'organization_business_contacts':
+                raise ValueError('Only explicit public organization business-contact recipes are supported')
+            fields = rule.get('fields')
+            if not isinstance(fields, dict) or not fields or not set(fields) <= {'name', 'role', 'email', 'phone'}:
+                raise ValueError('Unsupported business-contact card fields')
+            for field, spec in fields.items():
+                if not isinstance(spec, dict) or not set(spec) <= {'selector', 'attribute', 'strip_prefix'}:
+                    raise ValueError('Invalid contact field recipe')
+                if not isinstance(spec.get('selector'), str) or not 1 <= len(spec['selector']) <= 300:
+                    raise ValueError('Contact fields need bounded selectors within each card')
+                if spec.get('attribute') not in (None, 'href'):
+                    raise ValueError('Unsupported business-contact attribute')
+                if spec.get('strip_prefix') not in (None, 'mailto:', 'tel:'):
+                    raise ValueError('Unsupported business-contact prefix')
+        terms = rule.get('required_text', [])
+        if not isinstance(terms, list) or len(terms) > 8 or any(not isinstance(term, str) or not term.strip() or len(term) > 120 for term in terms):
+            raise ValueError('Review context must use bounded literal terms')
+        if set(rule) - allowed:
+            raise ValueError('Unsupported review recipe property')
+
+
+def _text(node, spec):
+    raw = node.get(spec['attribute'], '') if spec.get('attribute') else node.get_text(' ', strip=True)
+    prefix = spec.get('strip_prefix')
+    if not isinstance(raw, str) or prefix and not raw.startswith(prefix):
+        raise ValueError('Source field does not match its recipe')
+    if prefix:
+        raw = raw[len(prefix):]
+    result = ' '.join(raw.split())
+    if not result:
+        raise ValueError('Source field is empty')
+    return result
+
+
+def _single(root, spec):
+    nodes = root.select(spec['selector'])
+    if not nodes or len(nodes) > 20:
+        raise ValueError('Missing or unbounded source selector')
+    values = sorted({_text(node, spec) for node in nodes})
+    if len(values) != 1:
+        raise ValueError('Ambiguous source values')
+    return values[0]
+
+
+def _link(raw, source, hosts=None):
+    value = urljoin(source, raw)
+    parsed = public_url(value, hosts)
+    # Bare social homepages/sharing widgets do not identify an official account.
+    return value, parsed
+
+
+def extract_profile_proposals(plan, page, body, observed_at):
+    """Return individually inspectable candidates and extraction holds.
+
+    No missing subgroup or failed recipe becomes an empty replacement. Public
+    contact consent is a review hold, never inferred from the page being public.
+    observed_at must be the source check time, not offline replay time.
+    """
+    rules = page.get('review_rules', {})
+    validate_plan(plan)
+    validate_review_rules(rules)
+    timestamp(observed_at)
+    public_url(page['url'], plan['official_hosts'])
+    if plan['sport'] not in page.get('sport_scope', []):
+        raise ValueError('Review page is not mapped to this sport')
+    soup = BeautifulSoup(body, 'html.parser')
+    for node in soup(['script', 'style', 'noscript', 'template']):
+        node.decompose()
+    proposals, holds = [], []
+    for kind, rule in rules.items():
+        try:
+            evidence = []
+            if kind == 'organization_name':
+                value = _single(soup, rule)
+                if len(value) > 200:
+                    raise ValueError('Organization name exceeds its bound')
+                evidence = [dict(field='name', value=value, selector=rule['selector'])]
+            elif kind == 'contact_url':
+                raw = _single(soup, rule)
+                value, _ = _link(raw, page['url'], plan['official_hosts'])
+                evidence = [dict(field='contactUrl', value=raw, selector=rule['selector'])]
+            elif kind == 'social_links':
+                nodes = soup.select(rule['selector'])
+                if len(nodes) > 40:
+                    raise ValueError('Social selector exceeds its bound')
+                links = {}
+                for node in nodes:
+                    raw = _text(node, rule)
+                    value_url, parsed = _link(raw, page['url'])
+                    label = official_social_label(value_url)
+                    if not label:
+                        continue
+                    links[value_url] = dict(label=label, url=value_url)
+                    evidence.append(dict(field='socialLinks', value=raw, selector=rule['selector']))
+                value = sorted(links.values(), key=lambda item: (item['label'], item['url']))
+                if not value or len(value) > 20:
+                    raise ValueError('No bounded recognized account links')
+            else:
+                cards = soup.select(rule['selector'])
+                if not cards or len(cards) > 20:
+                    raise ValueError('Missing or unbounded business-contact cards')
+                contacts = {}
+                for card in cards:
+                    entry = dict(role='General business contact', sourceUrl=page['url'])
+                    for field, spec in rule['fields'].items():
+                        raw = _single(card, spec)
+                        if field in ('email', 'phone'):
+                            raw = validate_value('contactEmail' if field == 'email' else 'contactPhone', raw)
+                        elif len(raw) > (200 if field == 'name' else 160):
+                            raise ValueError('Business contact exceeds its bound')
+                        entry[field] = raw
+                        evidence.append(dict(field=field, value=raw, selector=rule['selector'] + ' :: ' + spec['selector']))
+                    if not any(entry.get(field) for field in ('name', 'email', 'phone')):
+                        raise ValueError('Contact requires an explicitly listed fact')
+                    contacts[digest(entry)] = entry
+                value = sorted(contacts.values(), key=digest)
+            context = ' '.join(item['value'] for item in evidence).casefold()
+            if any(term.casefold() not in context for term in rule.get('required_text', [])):
+                raise ValueError('Required source context is missing')
+            status = 'review_identity' if kind == 'organization_name' else 'review_transport'
+            if kind in ('contacts', 'contact_url') and plan['permission'].get('public_contacts') is not True:
+                status = 'held_contact_permission'
+            evidence = sorted({digest(item): item for item in evidence}.values(), key=digest)
+            material = dict(kind=kind, value=value, source_url=page['url'], recipe_id=plan['recipe_version'],
+                content_digest=digest(value), evidence=evidence)
+            proposals.append(dict(material, proposal_id=digest(material), observed_at=observed_at, status=status,
+                authority_boundary='profileDetails_group' if kind != 'organization_name' else 'canonical_identity_review'))
+        except (ValueError, TypeError, SyntaxError) as exc:
+            holds.append(dict(kind=kind, source_url=page['url'], recipe_id=plan['recipe_version'],
+                observed_at=observed_at, reason=str(exc), action='retain_last_known_no_empty_proposal'))
+    return dict(proposals=proposals, holds=holds)

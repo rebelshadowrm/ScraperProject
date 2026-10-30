@@ -34,6 +34,13 @@ class OrganizerStore:
                 url TEXT PRIMARY KEY, body TEXT NOT NULL, etag TEXT, modified TEXT, checked_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS organizer_extraction_cache (
                 cache_key TEXT PRIMARY KEY, facts TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS organizer_review_proposals (
+                identity TEXT NOT NULL, proposal_id TEXT NOT NULL, kind TEXT NOT NULL,
+                first_seen_at TEXT NOT NULL, last_checked_at TEXT NOT NULL, body TEXT NOT NULL,
+                PRIMARY KEY(identity,proposal_id));
+            CREATE TABLE IF NOT EXISTS organizer_review_holds (
+                identity TEXT NOT NULL, kind TEXT NOT NULL, source_url TEXT NOT NULL,
+                body TEXT NOT NULL, PRIMARY KEY(identity,kind,source_url));
             CREATE TABLE IF NOT EXISTS organizer_leases (name TEXT PRIMARY KEY, token TEXT, expires REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS organizer_domain_backoff (host TEXT PRIMARY KEY, until_at REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS organizer_refresh_requests (
@@ -114,6 +121,43 @@ class OrganizerStore:
         with self.db:
             self.db.execute('INSERT OR REPLACE INTO organizer_extraction_cache VALUES (?,?)', (cache_key, canonical(facts)))
 
+    def retain_proposals(self, plan, proposals, holds=()):
+        with self.db:
+            for item in proposals:
+                self.db.execute('''INSERT INTO organizer_review_proposals VALUES (?,?,?,?,?,?)
+                    ON CONFLICT(identity,proposal_id) DO UPDATE SET last_checked_at=excluded.last_checked_at,body=excluded.body''',
+                    (key(plan), item['proposal_id'], item['kind'], item['observed_at'], item['observed_at'], canonical(item)))
+                self.db.execute('DELETE FROM organizer_review_holds WHERE identity=? AND kind=? AND source_url=?',
+                                (key(plan), item['kind'], item['source_url']))
+            for item in holds:
+                self.db.execute('INSERT OR REPLACE INTO organizer_review_holds VALUES (?,?,?,?)',
+                                (key(plan), item['kind'], item['source_url'], canonical(item)))
+
+    def review_proposals(self, *, sport=None, source=None, organizer=None, limit=10):
+        if not 1 <= limit <= 200:
+            raise ValueError('Review result limit must be between 1 and 200')
+        terms, values = [], []
+        for column, value in (('sport', sport), ('source_id', source), ('organizer_id', organizer)):
+            if value is not None:
+                terms.append('json_extract(w.plan,?)=?')
+                values.extend(['$.' + column, value])
+        where = ' WHERE ' + ' AND '.join(terms) if terms else ''
+        rows = self.db.execute('''SELECT p.identity,p.first_seen_at,p.last_checked_at,p.body
+            FROM organizer_review_proposals p JOIN organizer_work w ON w.identity=p.identity'''
+            + where + ' ORDER BY p.identity,p.proposal_id LIMIT ?', [*values, limit + 1]).fetchall()
+        holds = self.db.execute('''SELECT p.identity,p.body FROM organizer_review_holds p
+            JOIN organizer_work w ON w.identity=p.identity''' + where
+            + ' ORDER BY p.identity,p.kind,p.source_url LIMIT ?', [*values, limit + 1]).fetchall()
+        return dict(proposals=[dict(identity=row['identity'], first_seen_at=row['first_seen_at'],
+                    last_checked_at=row['last_checked_at'], **json.loads(row['body'])) for row in rows[:limit]],
+                    has_more=len(rows) > limit, holds=[dict(identity=row['identity'], **json.loads(row['body'])) for row in holds[:limit]],
+                    has_more_holds=len(holds) > limit)
+
+    def checked_without_delivery(self, plan):
+        with self.db:
+            self.db.execute('UPDATE organizer_work SET checked_at=?,next_check=?,failures=0,error=NULL WHERE identity=?',
+                            (utcnow(), time.time() + 86400, key(plan)))
+
     def observed(self, plan, facts, *, force=False):
         identity, now = key(plan), utcnow()
         self.db.execute('BEGIN IMMEDIATE')
@@ -182,7 +226,10 @@ class OrganizerStore:
         if not row:
             return 'review_unknown_plan'
         plan = json.loads(row['plan'])
-        if request['field_key'] not in {field for page in plan['pages'] for field in page['rules']}:
+        supported = {field for page in plan['pages'] for field in page['rules']}
+        if plan.get('observation_version') == 2 and any(set(page.get('review_rules', {})) - {'organization_name'} for page in plan['pages']):
+            supported.add('profileDetails')
+        if request['field_key'] not in supported:
             return 'review_missing_recipe'
         with self.db:
             old = self.db.execute('SELECT requested_epoch FROM organizer_refresh_requests WHERE identity=? AND field_key=?', (identity, request['field_key'])).fetchone()
@@ -203,6 +250,8 @@ class OrganizerStore:
                     failed_checks=self.db.execute('SELECT count(*) FROM organizer_work WHERE error IS NOT NULL').fetchone()[0],
                     observations=self.db.execute('SELECT count(*) FROM organizer_observations').fetchone()[0],
                     refresh_requests=self.db.execute('SELECT count(*) FROM organizer_refresh_requests').fetchone()[0],
+                    review_proposals=self.db.execute('SELECT count(*) FROM organizer_review_proposals').fetchone()[0],
+                    review_holds=self.db.execute('SELECT count(*) FROM organizer_review_holds').fetchone()[0],
                     field_outcomes=[dict(r) for r in self.db.execute("""SELECT json_extract(f.value,'$.outcome') AS outcome,count(*) AS count
                         FROM organizer_outbox o,json_each(o.receipt,'$.fields') f WHERE o.receipt IS NOT NULL GROUP BY outcome""")],
                     poll_backoff=[dict(r) for r in self.db.execute('SELECT * FROM organizer_poll_backoff')],

@@ -1,0 +1,45 @@
+{
+  "schema_version": 2,
+  "kind": "organizer_observation",
+  "destination": "softball_connected",
+  "sport_key": "softball",
+  "organizer_id": "00000000-0000-4000-8000-000000000001",
+  "source_id": "official-fixture",
+  "observed_at": "2026-10-30T19:00:00Z",
+  "sequence": 1,
+  "field_candidates": [
+    {
+      "field_key": "profileDetails",
+      "value": {
+        "contacts": [
+          {
+            "name": "Pat Café 🥎",
+            "role": "Office coordinator",
+            "email": "office@example.test",
+            "phone": "555-555-0100",
+            "sourceUrl": "https://official.example.test/about"
+          }
+        ],
+        "socialLinks": [
+          {
+            "label": "Facebook",
+            "url": "https://www.facebook.com/fixture-association"
+          }
+        ],
+        "sourceLinks": [
+          {
+            "label": "Contact",
+            "url": "https://official.example.test/help/contact?team=softball"
+          }
+        ]
+      },
+      "source_url": "https://official.example.test/about",
+      "recipe_id": "profile-fixture-v2",
+      "content_digest": "fda8fd90d4eaefb17d1f00a500988bc796531835ec59035ceb0cb4c2898e9676",
+      "evidence_ref": "sha256:fda8fd90d4eaefb17d1f00a500988bc796531835ec59035ceb0cb4c2898e9676"
+    }
+  ],
+  "revision": "2a51bd8bb3c9dfbf3ebf8bd6dc53780c2d4eb8839a8b643bb68a83544aac077b",
+  "observation_id": "796de2b4ea7f88fca0e479bdd66314450e2d2f820d2dcaf0c4e170885702e2d8",
+  "idempotency_key": "organizer-v2:796de2b4ea7f88fca0e479bdd66314450e2d2f820d2dcaf0c4e170885702e2d8"
+}

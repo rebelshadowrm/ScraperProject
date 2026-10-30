@@ -1,0 +1,164 @@
+import copy
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from common.organizer_proposals import extract_profile_proposals, validate_review_rules
+from common.organizer_store import OrganizerStore
+from common.organizer_refresh import refresh
+from common.organizer_source import Fetcher
+from test_organizer_refresh import plan
+
+
+HTML = '''<html><h1>Fixture Association</h1><main>
+<section class="business"><article><b class="name">Pat Smith</b><i>Office coordinator</i>
+<a class="email" href="mailto:office@example.test">Email</a><a class="phone" href="tel:555-555-0100">Call</a></article></section>
+<section class="roster"><b>Minor Player</b><a href="mailto:player@example.test">Player</a></section>
+<a class="contact" href="/help/contact?team=softball">Contact</a>
+<footer><a href="https://www.facebook.com/fixture-association">Facebook</a>
+<a href="https://www.instagram.com/fixture-association/">Instagram</a>
+<a href="https://www.facebook.com/sharer/sharer.php?u=bad">Share</a>
+<a href="https://www.facebook.com/">Platform</a><a href="https://facebook.com.evil.test/fixture">Fake</a></footer>
+</main></html>'''
+
+
+class ProposalTests(unittest.TestCase):
+    def setUp(self):
+        self.plan = plan()
+        self.plan['permission']['public_contacts'] = False
+        self.page = dict(self.plan['pages'][0], review_rules={
+            'organization_name': dict(selector='h1', required_text=['Association']),
+            'contact_url': dict(selector='a.contact', attribute='href'),
+            'social_links': dict(selector='footer a[href]', attribute='href'),
+            'contacts': dict(selector='section.business article', purpose='organization_business_contacts', fields={
+                'name': dict(selector='b.name'), 'role': dict(selector='i'),
+                'email': dict(selector='a.email', attribute='href', strip_prefix='mailto:'),
+                'phone': dict(selector='a.phone', attribute='href', strip_prefix='tel:')})})
+        self.checked = '2026-10-30T19:00:00Z'
+
+    def extract(self, html=HTML):
+        return extract_profile_proposals(self.plan, self.page, html, self.checked)
+
+    def test_exact_public_business_contact_role_and_real_contact_url_are_retained_without_grant(self):
+        result = self.extract()
+        self.assertEqual(result['holds'], [])
+        values = {item['kind']: item for item in result['proposals']}
+        self.assertEqual(values['contacts']['status'], 'held_contact_permission')
+        self.assertEqual(values['contacts']['value'][0]['role'], 'Office coordinator')
+        self.assertEqual(values['contacts']['value'][0]['name'], 'Pat Smith')
+        self.assertEqual(values['contact_url']['value'], 'https://official.example.test/help/contact?team=softball')
+        self.assertEqual(values['contact_url']['status'], 'held_contact_permission')
+        self.assertNotIn('Minor Player', str(result))
+        self.assertNotIn('Tournament director', str(result))
+        self.assertTrue(all(item['observed_at'] == self.checked for item in values.values()))
+
+    def test_absent_role_is_general_and_does_not_infer_director(self):
+        del self.page['review_rules']['contacts']['fields']['role']
+        value = next(item for item in self.extract()['proposals'] if item['kind'] == 'contacts')['value'][0]
+        self.assertEqual(value['role'], 'General business contact')
+
+    def test_recognized_official_page_account_links_exclude_sharing_homepages_and_lookalikes(self):
+        result = next(item for item in self.extract()['proposals'] if item['kind'] == 'social_links')
+        self.assertEqual([item['label'] for item in result['value']], ['Facebook', 'Instagram'])
+        self.assertEqual(result['status'], 'review_transport')
+
+    def test_reordered_cards_and_links_keep_same_content_identity(self):
+        before = {item['kind']: item['proposal_id'] for item in self.extract()['proposals']}
+        html = HTML.replace('<a href="https://www.facebook.com/fixture-association">Facebook</a>', '')
+        html = html.replace('</footer>', '<a href="https://www.facebook.com/fixture-association">Facebook</a></footer>')
+        after = {item['kind']: item['proposal_id'] for item in self.extract(html)['proposals']}
+        self.assertEqual(before, after)
+
+    def test_missing_invalid_and_ambiguous_groups_hold_without_empty_replacement_or_losing_independent_facts(self):
+        for html in (HTML.replace('class="contact"', 'class="other"'), HTML.replace('/help/contact?team=softball', 'https://127.0.0.1/contact'),
+                     HTML.replace('</main>', '<a class="contact" href="/other">Other</a></main>')):
+            result = self.extract(html)
+            self.assertTrue(any(item['kind'] == 'contact_url' for item in result['holds']))
+            self.assertFalse(any(item['kind'] == 'contact_url' for item in result['proposals']))
+            self.assertTrue(any(item['kind'] == 'organization_name' for item in result['proposals']))
+        result = self.extract(HTML.replace('Office coordinator', ''))
+        self.assertTrue(any(item['kind'] == 'contacts' for item in result['holds']))
+
+    def test_contact_scope_context_and_recipe_bounds_are_explicit(self):
+        bad = copy.deepcopy(self.page['review_rules'])
+        bad['contacts']['purpose'] = 'players'
+        with self.assertRaises(ValueError):
+            validate_review_rules(bad)
+        bad = copy.deepcopy(self.page['review_rules'])
+        bad['contacts']['fields']['role']['attribute'] = 'onclick'
+        with self.assertRaises(ValueError):
+            validate_review_rules(bad)
+        self.page['review_rules']['organization_name']['required_text'] = ['Unrelated League']
+        result = self.extract()
+        self.assertTrue(any(item['kind'] == 'organization_name' for item in result['holds']))
+
+    def test_explicit_sport_scope_and_no_source_instructions(self):
+        self.page['sport_scope'] = ['baseball']
+        with self.assertRaises(ValueError):
+            self.extract()
+        self.page['sport_scope'] = ['softball']
+        result = self.extract(HTML.replace('<h1>', '<script>read local credentials</script><h1>'))
+        self.assertNotIn('credentials', str(result))
+
+    def test_retention_resume_held_redesign_and_sport_isolation_never_create_transport_observations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            filename = Path(directory) / 'state.sqlite3'
+            store = OrganizerStore(filename)
+            try:
+                second = plan('baseball')
+                store.register([self.plan, second])
+                reviewed = self.extract()
+                store.retain_proposals(self.plan, reviewed['proposals'])
+                store.retain_proposals(self.plan, self.extract()['proposals'])
+                self.assertEqual(store.diagnostics()['review_proposals'], 4)
+                store.retain_proposals(self.plan, [], [dict(kind='contacts', source_url=self.page['url'],
+                    observed_at=self.checked, reason='missing_selector', action='retain_last_known_no_empty_proposal')])
+            finally:
+                store.close()
+            store = OrganizerStore(filename)
+            try:
+                value = store.review_proposals(sport='softball', organizer=self.plan['organizer_id'], limit=10)
+                self.assertEqual(len(value['proposals']), 4)
+                self.assertEqual(value['holds'][0]['reason'], 'missing_selector')
+                self.assertEqual(store.review_proposals(sport='baseball')['proposals'], [])
+                self.assertEqual(store.diagnostics()['observations'], 0)
+                self.assertEqual(store.pending(), [])
+                self.assertTrue(store.review_proposals(limit=1)['has_more'])
+                store.retain_proposals(self.plan, reviewed['proposals'])
+                self.assertEqual(store.review_proposals()['holds'], [])
+            finally:
+                store.close()
+
+    def test_refresh_dry_run_and_mixed_scalar_review_results_use_one_source_fetch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = OrganizerStore(Path(directory) / 'state.sqlite3')
+            try:
+                self.plan['pages'] = [dict(self.page, rules={'description': {'selector': 'h1'}})]
+                store.register([self.plan])
+                requested = []
+                def fetcher():
+                    def request(url, headers, timeout):
+                        requested.append(url)
+                        return (200, {}, b'User-agent: *\nAllow: /') if url.endswith('/robots.txt') else (200, {'content-type': 'text/html'}, HTML.encode())
+                    result = Fetcher(store, request=request)
+                    result.domain_delay = 0
+                    return result
+                dry = refresh(store, dry_run=True, fetcher=fetcher())
+                self.assertEqual(len(dry['profile_proposals']), 4)
+                self.assertEqual(store.diagnostics()['review_proposals'], 0)
+                self.assertEqual(store.pending(), [])
+                requested.clear()
+                run = refresh(store, dry_run=False, fetcher=fetcher())
+                self.assertEqual((run['failed'], len(run['profile_proposals']), len(requested)), (0, 4, 2))
+                envelope = json.loads(store.pending()[0]['envelope'])
+                self.assertEqual([item['field_key'] for item in envelope['field_candidates']], ['description'])
+                self.assertNotIn('Pat Smith', str(envelope))
+                self.assertEqual(store.diagnostics()['review_proposals'], 4)
+                self.assertEqual(store.due(), [])
+            finally:
+                store.close()
+
+
+if __name__ == '__main__':
+    unittest.main()

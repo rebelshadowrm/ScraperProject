@@ -1,4 +1,4 @@
-# Organizer observations v1
+# Organizer observations v1 and v2
 
 Source fetching stays in the independent Windows process. Organizer profiles use
 their own SQLite queue, page cache, source observations, increasing sequences,
@@ -8,11 +8,11 @@ organizer and source. Shared page reads require explicit mapping and permission
 for each sport. Serial fetching provides per-domain concurrency one.
 
 The companion receiver route is `POST /api/acquisition/organizers`, distinct from
-events and batch ingestion. It is not deployed or integrated by this branch.
-It requires independent activation, a dedicated environment-held bearer and
-sport authorization. The website integration owner must assign the proposed
-mapping/receipt SQL to a migration, update ORM/backup contracts and wire owner
-field controls before activation. Do not apply test fixture SQL to shared data.
+events and batch ingestion. It requires independent activation, a dedicated
+environment-held bearer and sport authorization. The companion includes assigned
+additive migration 0042; its installation/integration and canonical owner controls
+remain under the website integration owner's sequencing. Do not apply test
+fixture SQL or a migration to shared data from these source commands.
 
 Envelope keys: `schema_version=1`, `kind=organizer_observation`, `destination`,
 `source_id`, `organizer_id`, `sport_key`, `observation_id`, `observed_at`, `sequence`,
@@ -22,6 +22,33 @@ The seven scalar fields are description, canonicalWebsiteUrl, contactEmail,
 contactPhone, primaryRegion, city and state. Named contacts, social lists, logos,
 identity and consent are outside v1; retain them for review without delivering.
 General contacts do not assert a director role. No source removals are supported.
+
+V2 additionally permits the existing `profileDetails` authority group. Select it
+explicitly with plan `observation_version:2` and delivery configuration
+`protocol:"organizer_observation.v2"`; that configuration also handles retained
+v1 observations. A v1 configuration will leave v2 deliveries disabled. Its key is
+`organizer-v2:<observation_id>`, with the same canonical digest/receipt rules.
+Never reset sequences when changing versions. The public v2 and social-catalog
+fixtures are verified against the actual TypeScript receiver/catalog.
+
+`profileDetails` contains nonempty source-backed `contacts`, `socialLinks` and/or
+`sourceLinks` arrays. Entries are deduplicated and sorted by canonical JSON SHA256.
+Each incoming subgroup has at most 20 entries; the normalized group is bounded to
+128 KB. Contacts carry explicit role, optional name/email/phone and sourceUrl.
+Unknown roles remain general business contacts. Social labels/hosts reuse the
+website's official account catalog, excluding sharing links/posts/groups. Source
+links in this version are actual mapped-host contact destinations labelled Contact.
+There is no guessed contact path or organization-name update in this transport.
+
+The receiver adds compatible facts while preserving omitted subgroups and every
+old entry. Conflicting phone/email/account/contact replacements require review;
+no implicit removal or conflicting merge occurs. Contact-bearing incoming or
+existing groups require both source permission and profile publication consent.
+The existing `profileDetails` mode protects this entire group, including a human
+clear. Seven scalar fields retain independent modes. Array order does not grant
+overwrite authority. Malformed legacy group data is held before normalization
+can drop it. Group controls must explain this boundary rather than promise
+independent ownership for each array position.
 
 Candidates are sorted by canonical field key. `content_digest` is SHA-256 of the
 normalized value's canonical UTF-8 JSON; `evidence_ref` is `sha256:<digest>` tied
@@ -103,6 +130,22 @@ canonical ASCII/Punycode form without a trailing DNS dot, preserving source gate
 
 # Commands
 
+Optional page `review_rules` run after the same permitted source check. Supported
+kinds are organization_name, contact_url, social_links and contacts. Name rules
+use a unique CSS text selector and optional required_text context. Contact/social
+rules require an actual href attribute. Business-contact rules require
+`purpose:organization_business_contacts`, a bounded card selector and explicit
+within-card field selectors; they never scan player rosters. See
+`test_suite/test_organizer_profile_proposals.py` for an executable recipe.
+V1 retains these only as review proposals. V2 converts reviewed contact/social
+proposals into its group, subject to contact permission; organization names stay
+identity-review items. Use separate source plans for different group evidence
+pages. A failed planned group recipe holds the group while scalar work continues.
+Proposals and holds persist separately from actionable observations/receipts;
+source failure never erases the last valid proposal. Dry-run previews do not
+persist proposals. `proposals` reads retained evidence without fetching/sending;
+use sport/source/organizer filters and the bounded limit, and inspect has_more.
+
 Use the project virtual environment. Keep inventory and configuration under
 ignored Delivery. Default refresh bounds are ten organizers, twelve requests,
 4 MB total, 1 MB per page and 90 seconds. Count robots and redirects as requests.
@@ -117,6 +160,7 @@ python scripts/organizer_refresh.py refresh --state Delivery/organizers/organize
 python scripts/organizer_refresh.py poll --state Delivery/organizers/organizers.sqlite3 --delivery-config Delivery/organizers/delivery.json --limit 10 --dry-run
 python scripts/organizer_refresh.py retry --state Delivery/organizers/organizers.sqlite3 --delivery-config Delivery/organizers/delivery.json --limit 10 --dry-run
 python scripts/organizer_refresh.py diagnostics --state Delivery/organizers/organizers.sqlite3
+python scripts/organizer_refresh.py proposals --state Delivery/organizers/organizers.sqlite3 --sport softball --organizer <stable-uuid> --limit 20 --report Delivery/organizers/proposals.json
 ```
 
 Backfill uses the same due queue and resumes at durable checkpoints; repeat it

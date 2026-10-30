@@ -1,0 +1,50 @@
+[
+  {
+    "url": "https://www.facebook.com/fixture-association",
+    "label": "Facebook"
+  },
+  {
+    "url": "https://www.instagram.com/fixture/",
+    "label": "Instagram"
+  },
+  {
+    "url": "https://x.com/fixture",
+    "label": "X"
+  },
+  {
+    "url": "https://www.youtube.com/channel/fixture",
+    "label": "YouTube"
+  },
+  {
+    "url": "https://www.linkedin.com/company/fixture",
+    "label": "LinkedIn"
+  },
+  {
+    "url": "https://www.tiktok.com/@fixture",
+    "label": "TikTok"
+  },
+  {
+    "url": "https://facebook.com/",
+    "label": null
+  },
+  {
+    "url": "https://facebook.com/groups/fixture",
+    "label": null
+  },
+  {
+    "url": "https://facebook.com/sharer.php?u=x",
+    "label": null
+  },
+  {
+    "url": "https://facebook.com.evil.test/fixture",
+    "label": null
+  },
+  {
+    "url": "https://m.facebook.com/fixture",
+    "label": null
+  },
+  {
+    "url": "https://www.instagram.com/p/fixture",
+    "label": null
+  }
+]

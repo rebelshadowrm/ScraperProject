@@ -4,11 +4,10 @@ import json
 import os
 import re
 import time
-import uuid
 from urllib.parse import urlsplit
 
 import requests
-from common.organizer_contract import FIELD_LIMITS, timestamp, validate_envelope
+from common.organizer_contract import FIELD_LIMITS, ORGANIZER_ID, timestamp, validate_envelope
 from common.organizer_source import retry_after
 
 
@@ -26,8 +25,8 @@ def receiver_url(endpoint, allow_loopback=False):
 
 
 def deliver(store, config, *, limit=10, dry_run=True, session=None, allow_loopback=False):
-    if not 1 <= limit <= 10 or config.get('protocol') != 'organizer_observation.v1':
-        raise ValueError('Bounded organizer v1 delivery configuration required')
+    if not 1 <= limit <= 10 or config.get('protocol') not in ('organizer_observation.v1', 'organizer_observation.v2'):
+        raise ValueError('Bounded supported organizer delivery configuration required')
     report = dict(attempted=0, received=0, failed=0, disabled=0, applied=0, unchanged=0,
                   protected=0, invalid=0, review_required=0, stale=0, dry_run=dry_run)
     own = session is None
@@ -39,6 +38,9 @@ def deliver(store, config, *, limit=10, dry_run=True, session=None, allow_loopba
             rows = store.pending(limit)
             for row in rows:
                 item = validate_envelope(json.loads(row['envelope']))
+                if item['schema_version'] == 2 and config['protocol'] != 'organizer_observation.v2':
+                    report['disabled'] += 1
+                    continue
                 target = config.get('destinations', {}).get(item['destination'], {})
                 if target.get('enabled') is not True:
                     report['disabled'] += 1
@@ -95,7 +97,7 @@ def poll_refresh_requests(store, config, *, limit=10, max_pages=3, dry_run=True,
     Unknown organizer identities stay review items; polling never creates a plan
     or grants overwrite authority. Partial pagination safely resumes by replay.
     """
-    if config.get('protocol') != 'organizer_observation.v1' or not 1 <= limit <= 50 or not 1 <= max_pages <= 3:
+    if config.get('protocol') not in ('organizer_observation.v1', 'organizer_observation.v2') or not 1 <= limit <= 50 or not 1 <= max_pages <= 3:
         raise ValueError('Bounded organizer request polling required')
     own = session is None
     session = session or requests.Session()
@@ -151,9 +153,10 @@ def poll_refresh_requests(store, config, *, limit=10, max_pages=3, dry_run=True,
                         for request in result['requests']:
                             if (not isinstance(request, dict) or set(request) != {'organizer_id', 'source_id', 'field_key', 'requested_at'}
                                     or any(not isinstance(v, str) for v in request.values())
-                                    or request['field_key'] not in FIELD_LIMITS or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', request['source_id'])):
+                                    or request['field_key'] not in {*FIELD_LIMITS, 'profileDetails'} or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', request['source_id'])):
                                 raise ValueError('Invalid refresh request identity/field')
-                            uuid.UUID(request['organizer_id'])
+                            if not ORGANIZER_ID.fullmatch(request['organizer_id']):
+                                raise ValueError('Invalid organizer request identity')
                             timestamp(request['requested_at'])
                         next_cursor = result.get('next_cursor')
                         if next_cursor is not None and (not isinstance(next_cursor, str) or not 1 <= len(next_cursor) <= 400 or next_cursor == cursor):

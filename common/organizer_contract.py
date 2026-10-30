@@ -1,6 +1,6 @@
-"""Organizer observation v1. No event, publication, or ownership mutations.
+"""Organizer observations v1/v2. No event, publication, or ownership mutations.
 
-Version 1 is agreed with the companion receiver; deployment is independent.
+Both versions are agreed with the companion receiver; deployment is independent.
 Field ownership is deliberately absent: only the receiver may decide authority.
 """
 import hashlib
@@ -42,6 +42,8 @@ def timestamp(value):
 
 
 def public_url(value, hosts=None):
+    if not isinstance(value, str) or not 1 <= len(value) <= 2000:
+        raise ValueError('Source URL must be bounded text')
     parsed = urlsplit(value)
     if (parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password
             or not parsed.hostname.isascii() or parsed.hostname.endswith('.')
@@ -54,6 +56,9 @@ def public_url(value, hosts=None):
 
 
 def validate_value(field, value):
+    if field == 'profileDetails':
+        from common.organizer_profile_contract import normalize_profile_group
+        return normalize_profile_group(value)
     if field not in FIELD_LIMITS or not isinstance(value, str):
         raise ValueError('Unsupported field or value')
     value = ' '.join(value.split())
@@ -77,6 +82,10 @@ def validate_plan(plan):
         raise ValueError('Incomplete organizer source plan')
     if not isinstance(plan['organizer_id'], str) or not ORGANIZER_ID.fullmatch(plan['organizer_id']):
         raise ValueError('Invalid organizer identity')
+    if type(plan.get('observation_version', 1)) is not int or plan.get('observation_version', 1) not in (1, 2):
+        raise ValueError('Unsupported observation version')
+    if plan.get('observation_version') == 2 and sum(bool(set(page.get('review_rules', {})) - {'organization_name'}) for page in plan['pages']) > 1:
+        raise ValueError('One evidence page per profileDetails source mapping; use distinct source plans for additional pages')
     if not re.fullmatch(r'[a-z][a-z0-9_-]{0,63}', plan['sport']):
         raise ValueError('Sport must be a configured registry key')
     if plan['permission'].get('fetch') is not True or not plan['permission'].get('evidence'):
@@ -88,6 +97,9 @@ def validate_plan(plan):
     seen = set()
     for page in plan['pages']:
         public_url(page['url'], plan['official_hosts'])
+        if 'review_rules' in page:
+            from common.organizer_proposals import validate_review_rules
+            validate_review_rules(page['review_rules'])
         if page['url'] in seen or not page.get('purpose') or not page.get('sport_scope'):
             raise ValueError('Page needs unique URL, purpose and explicit sport scope')
         seen.add(page['url'])
@@ -122,19 +134,20 @@ def envelope(plan, fields, sequence, observed_at):
     candidates = [dict(field_key=field, value=fact['value'], source_url=fact['source_url'],
                        recipe_id=fact['recipe'], content_digest=fact['digest'],
                        evidence_ref='sha256:' + fact['digest']) for field, fact in sorted(fields.items())]
-    result = dict(schema_version=1, kind='organizer_observation', destination=plan['destination'],
+    version = plan.get('observation_version', plan.get('schema_version', 1))
+    result = dict(schema_version=version, kind='organizer_observation', destination=plan['destination'],
                   sport_key=plan.get('sport_key', plan.get('sport')), organizer_id=plan['organizer_id'], source_id=plan['source_id'],
                   observed_at=observed_at, sequence=sequence, field_candidates=candidates)
     result['revision'] = digest(candidates)
     result['observation_id'] = digest(result)
-    result['idempotency_key'] = 'organizer-v1:' + result['observation_id']
+    result['idempotency_key'] = f'organizer-v{version}:' + result['observation_id']
     return result
 
 
 def validate_envelope(item):
     required = {'schema_version', 'kind', 'destination', 'sport_key', 'organizer_id', 'source_id',
                 'observed_at', 'sequence', 'field_candidates', 'revision', 'observation_id', 'idempotency_key'}
-    if set(item) != required or item['schema_version'] != 1 or item['kind'] != 'organizer_observation':
+    if set(item) != required or type(item['schema_version']) is not int or item['schema_version'] not in (1, 2) or item['kind'] != 'organizer_observation':
         raise ValueError('Invalid organizer envelope version or properties')
     if type(item['sequence']) is not int or item['sequence'] < 1:
         raise ValueError('Invalid sequence')
@@ -144,13 +157,15 @@ def validate_envelope(item):
         raise ValueError('Invalid source identity')
     timestamp(item['observed_at'])
     candidates = item['field_candidates']
-    if not isinstance(candidates, list) or not candidates or len(candidates) > len(FIELD_LIMITS):
+    if not isinstance(candidates, list) or not candidates or len(candidates) > len(FIELD_LIMITS) + (item['schema_version'] == 2):
         raise ValueError('Observation requires supported facts')
     internal, seen = {}, set()
     for fact in candidates:
         if set(fact) != {'field_key', 'value', 'source_url', 'recipe_id', 'content_digest', 'evidence_ref'}:
             raise ValueError('Fact requires bounded evidence and no authority claims')
         field = fact['field_key']
+        if field == 'profileDetails' and item['schema_version'] != 2:
+            raise ValueError('Profile group requires explicit observation v2')
         if field in seen:
             raise ValueError('Duplicate field identity')
         seen.add(field)

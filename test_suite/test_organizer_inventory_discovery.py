@@ -11,6 +11,20 @@ from common.organizer_contract import validate_plan
 
 
 class InventoryDiscoveryTests(unittest.TestCase):
+    def test_published_gateway_links_are_retained_for_review_without_cross_domain_fetch(self):
+        home='https://official.example.test/'
+        html='<html><a href="http://events.example.test/">Enter Site</a><a href="https://training.example.test/">Visit our website</a><a href="/about">About</a><a href="file:///local">Enter Site</a></html>'
+        calls=[]
+        class Transport:
+            def page(self,url,*args,**kwargs):
+                calls.append(url)
+                return url,html if url==home else '<html></html>'
+        report=discover_organization(dict(organizer_id='existing',sport='softball',name='Known organization',canonical_url=home),Transport(),page_limit=3)
+        self.assertEqual(calls,[home,home+'about'])
+        links={r['url']:r for r in report['discovered_links']}
+        self.assertEqual(links['http://events.example.test/']['disposition'],'review_legacy_http_gateway')
+        self.assertEqual(links['https://training.example.test/']['disposition'],'review_external_identity_link')
+        self.assertNotIn('file:///local',links)
     def test_state_intro_div_is_a_profile_fact_without_importing_event_contact_names(self):
         text='Browse upcoming youth Fast Pitch tournaments in Michigan. USSSA Michigan tournaments are fun, competitive events at family-friendly parks.'
         html='<main><div id="module-1"><div><div>'+text+'</div></div></div><section class="events">Events <b>Unverified Event Director</b></section></main>'

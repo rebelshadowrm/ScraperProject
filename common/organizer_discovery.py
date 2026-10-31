@@ -89,16 +89,21 @@ def page_candidates(url, body, *, organization_name=None):
                                   evidence=label or raw, kind='explicit_business_method_candidate', recipe_id='official-discovery-1'))
             continue
         target = urljoin(url, raw)
+        gateway=bool(re.search(r'\b(enter site|visit (?:our )?website)\b',label,re.I))
         try:
             public_url(target)
         except (ValueError, TypeError):
+            if gateway and urlsplit(target).scheme=='http':
+                try:public_url('https:'+target[5:])
+                except (ValueError,TypeError):continue
+                links.append(dict(url=target,label=label,source_url=url,selector=css_path(node),disposition='review_legacy_http_gateway'))
             continue
         social = official_social_label(target)
         if social:
             facts.append(dict(field='socialLinks', value={'label':social, 'url':target}, source_url=url,
                               selector=css_path(node), attribute='href', evidence=label or target,
                               kind='official_account_link', recipe_id='official-discovery-1'))
-        if re.search(r'\b(about|mission|contact|staff|directors?|leadership|who we are|our team|our story|history)\b', label, re.I) and not social and profile_discovery_url(target):
+        if (gateway or re.search(r'\b(about|mission|contact|staff|directors?|leadership|who we are|our team|our story|history)\b', label, re.I)) and not social and profile_discovery_url(target):
             links.append(dict(url=target, label=label, source_url=url, selector=css_path(node)))
             if re.search(r'\bcontact\b',label,re.I) and urlsplit(target).hostname.removeprefix('www.') == urlsplit(url).hostname.removeprefix('www.'):
                 facts.append(dict(field='sourceLinks',value={'label':'Contact','url':target},source_url=url,
@@ -185,7 +190,8 @@ def discover_organization(row, fetcher, *, page_limit=3, byte_limit=3_000_000):
             result['pages'].append(dict(url=resolved, digest=digest(body), checked_at=utcnow(), body_bytes=len(body.encode('utf-8'))))
             result['candidates'].extend(candidates)
             for link in links:
-                if urlsplit(link['url']).hostname not in hosts:
+                if urlsplit(link['url']).scheme!='https' or urlsplit(link['url']).hostname not in hosts:
+                    result['discovered_links'].append(dict(link,disposition=link.get('disposition','review_external_identity_link')))
                     continue
                 result['discovered_links'].append(link)
                 if link['url'] not in seen and len(queue) < 8:

@@ -243,7 +243,10 @@ def extract_page(page, body, recipe):
             continue
         values = []
         for node in nodes:
-            raw = node.get(rule['attribute'], '') if rule.get('attribute') else node.get_text(' ', strip=True)
+            raw = node.get(rule['attribute'], '') if rule.get('attribute') else node.get_text('\n' if 'text_line' in rule else ' ', strip=True)
+            if 'text_line' in rule:
+                lines=[line.strip() for line in raw.splitlines() if line.strip()]
+                raw=lines[rule['text_line']] if len(lines)>rule['text_line'] else ''
             prefix = rule.get('strip_prefix', '')
             if prefix:
                 if not raw.startswith(prefix):

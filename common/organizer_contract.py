@@ -117,6 +117,9 @@ def validate_plan(plan, *, allow_disabled=False):
             if 'text_sentences' in rule and (field != 'description' or rule.get('attribute') is not None
                     or type(rule['text_sentences']) is not int or not 1 <= rule['text_sentences'] <= 3):
                 raise ValueError('Only one to three source description sentences may be selected')
+            if 'text_line' in rule and (field not in CONTACT_FIELDS or rule.get('attribute') is not None
+                    or type(rule['text_line']) is not int or not 0 <= rule['text_line'] <= 5):
+                raise ValueError('Only a bounded explicit business-contact text line may be selected')
             if 'extract_literal' in rule and (field not in ('primaryRegion','city','state') or not isinstance(rule['extract_literal'],str)
                     or not rule['extract_literal'].strip() or len(rule['extract_literal'])>FIELD_LIMITS[field]):
                 raise ValueError('Literal location extraction needs a supported bounded source value')

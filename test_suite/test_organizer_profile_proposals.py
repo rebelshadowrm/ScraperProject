@@ -24,6 +24,18 @@ HTML = '''<html><h1>Fixture Association</h1><main>
 
 
 class ProposalTests(unittest.TestCase):
+    def test_explicit_br_lines_extract_named_business_methods_and_hold_missing_lines(self):
+        from common.organizer_source import extract_page
+        self.page['review_rules']['contacts']=dict(selector='article.business',purpose='organization_business_contacts',fields={'name':dict(selector='span',text_line=0),'phone':dict(selector='span',text_line=1),'email':dict(selector='a')})
+        html='<html><article class="business"><span>Pat Smith<br>555-555-0100<br><a href="mailto:office@example.test?subject=Question">office@example.test</a></span></article></html>'
+        result=next(p for p in self.extract(html)['proposals'] if p['kind']=='contacts')['value'][0]
+        self.assertEqual((result['name'],result['phone'],result['email']),('Pat Smith','555-555-0100','office@example.test'))
+        scalar=dict(url=self.page['url'],rules={'contactPhone':dict(selector='span',text_line=1)})
+        self.assertEqual(extract_page(scalar,html,'fixture')['contactPhone']['value'],'555-555-0100')
+        self.assertTrue(any(h['kind']=='contacts' for h in self.extract(html.replace('555-555-0100<br>',''))['holds']))
+        for index in (-1,6,True):
+            self.page['review_rules']['contacts']['fields']['name']['text_line']=index
+            with self.assertRaises(ValueError):validate_review_rules(self.page['review_rules'])
     def test_explicit_name_label_suffix_is_required_and_does_not_infer_a_name(self):
         self.page['review_rules']['contacts']['fields']['name']['strip_suffix']=':'
         html=HTML.replace('Pat Smith</b>','Pat Smith:</b>')

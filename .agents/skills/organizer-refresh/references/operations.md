@@ -215,6 +215,9 @@ contains a separate job label. A phone text selector may strip the literal
 For a card's own role text, `selector:':scope'` with `direct_text:true` excludes
 nested name/email/phone labels. A name text rule may use `strip_suffix:':'` for
 an explicitly labelled name; the exact suffix is required, never inferred.
+Explicit business-contact text separated by BR/newlines may use `text_line:0`
+through `text_line:5`. Contact scalar rules support the same bounded line index;
+methods still pass email/phone validation, and missing lines never clear values.
 V1 retains these only as review proposals. V2 converts reviewed contact/social
 proposals into its group, subject to contact permission; organization names stay
 identity-review items. Use separate source plans for different group evidence
@@ -261,6 +264,11 @@ similar name or shared host alone grants no identity or sport mapping. Short
 source-authored metadata and bounded sentence excerpts can use existing scalar
 recipe rules. Keep these private reviewed plans and per-field previews with the
 actual original source-check timestamps.
+Discovery retains declared Enter Site/Visit Website destinations, including
+legacy HTTP links, as identity-review evidence. It does not automatically fetch
+external domains or HTTP targets. Verify the published link, HTTPS access and
+company relationship before adding a source plan. Gateway/template footer
+contacts and hosting-platform social accounts are not company facts.
 
 An already established, independently verified destination may receive useful
 partial facts while About/social qualification evidence is still missing. This

@@ -109,6 +109,15 @@ class IntegrationManifestTests(unittest.TestCase):
         self.assertEqual(suspended['disposition'], 'suspended_preserve')
         self.assertFalse(suspended['eligibility']['new_creation_ready'])
 
+    def test_unchanged_profile_is_successfully_extracted_without_a_new_value_gain(self):
+        self.report['organizations'][0]['receiver_applied'] = False
+        self.write('report.json', self.report)
+        result = self.build()
+        row = result['candidates'][0]
+        self.assertTrue(row['eligibility']['successful_extraction'])
+        self.assertTrue(row['eligibility']['source_ready_for_public_auto_seeding'])
+        self.assertFalse(row['eligibility']['isolated_value_gain'])
+
     def test_migration_authorship_is_unknown_and_current_ids_never_merge_on_domain(self):
         result = self.build()
         self.assertEqual(result['candidates'][0]['authorship']['classification'], 'authorship_unresolved')

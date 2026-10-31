@@ -41,6 +41,8 @@ not import providers or individual contacts.
 
 - Investigation eligibility permits investigation, not publication.
 - Successful extraction requires validated receiver evidence, not a fetched page.
+  It is separate from isolated_value_gain: an unchanged, already useful profile
+  can be successfully extracted and source-ready without a new database value.
 - Independent qualification retains the explicit source decision and missing facts.
 - Source-ready public auto-seeding requires investigation eligibility, extraction,
   qualification, a verified recipe and no publication hold. Legacy/current identity

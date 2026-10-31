@@ -276,7 +276,8 @@
             "source_ready_for_public_auto_seeding",
             "existing_only_enrichment",
             "new_creation_evidence_eligible",
-            "new_creation_ready"
+            "new_creation_ready",
+            "isolated_value_gain"
           ],
           "properties": {
             "investigation": {
@@ -298,6 +299,9 @@
               "type": "boolean"
             },
             "new_creation_ready": {
+              "type": "boolean"
+            },
+            "isolated_value_gain": {
               "type": "boolean"
             }
           }

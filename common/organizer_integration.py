@@ -26,7 +26,7 @@ def file_reference(path):
 def disposition(row):
     if not row['eligible']:
         return 'suspended_preserve'
-    if not row['receiver_applied']:
+    if not row['extraction_success']:
         return 'no_extracted_gain'
     if row.get('source_publication_hold'):
         return 'source_publication_held'
@@ -176,6 +176,7 @@ def build_manifest(completeness_path, snapshot_path, plans_path, *, builder_comm
                             preserve_existing_human_publication_without_scraper_qualification=True,
                             preserve_existing_status=True),
             eligibility=dict(investigation=row['eligible'], successful_extraction=row['extraction_success'],
+                             isolated_value_gain=row['receiver_applied'],
                              independent_qualification=row['qualified'],
                              source_ready_for_public_auto_seeding=source_ready,
                              existing_only_enrichment=state == 'existing_only_qualification_gap',

@@ -56,6 +56,16 @@ email/phone scalar. Public projections must apply the same suppression rule to
 inherited/legacy fallbacks, with authority metadata kept internal. A separate
 retained contact explicitly sharing an office method remains independent.
 
+One narrow legacy exception is receiver-owned: complementary unnamed
+`Organization contact` email-only/phone-only fragments from the same page may
+become one office entry when the complete group still has exact automatic
+provenance, neither fragment has an entry control, and both scalar methods are
+independently admitted from the same newer source check. A v2 links proposal in
+that observation keeps this change within the mapped profileDetails write.
+Different pages, conflicting methods, named people, unknown/manual values and
+removals remain protected. Collectors cannot request consolidation or assign
+authority. See the receiver's office-fragment transaction/public-projection tests.
+
 Ordinary explicit official business contacts use the source's public-contact
 setting; default false profile consent alone does not block them. Durable explicit
 owner opt-outs and unresolved historical human opt-out markers remain protected.
@@ -210,6 +220,18 @@ python scripts/organizer_inventory.py --snapshot Delivery/organizers/current-inv
 python scripts/organizer_discover.py --inventory Delivery/organizers/inventory-audit.json --selection Delivery/organizers/cohort.json --state Delivery/organizers/discovery.sqlite3 --report Delivery/organizers/discovery-report.json --limit 12 --request-budget 72 --byte-budget 48000000 --seconds 300
 python scripts/organizer_refresh.py refresh --state Delivery/organizers/organizers.sqlite3 --sport baseball --limit 10 --force-check --dry-run
 ```
+
+Qualification requires a meaningful organization description, identifiable
+official social presence and geography or a usable contact path in addition to
+the established official URL. Review extracted values before seeding: website
+launch/registration copy is not an organization description, platform social
+accounts are not the organizer's accounts, and baseball-specific parent copy is
+not a softball observation. Company About pages can be linked from an established
+portal, with the exact retained branded anchor/digest as identity evidence; a
+similar name or shared host alone grants no identity or sport mapping. Short
+source-authored metadata and bounded sentence excerpts can use existing scalar
+recipe rules. Keep these private reviewed plans and per-field previews with the
+actual original source-check timestamps.
 
 Default successful-check eligibility is annual, independent of per-field
 automation authority. `--force-check` performs a bounded manual/pre-season check

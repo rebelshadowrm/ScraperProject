@@ -50,7 +50,7 @@ class SavedPages:
     def __init__(self):
         self.deadline=time.monotonic()+120
         self.metrics=dict(requests=0,pages=0,robots=0,not_modified=0,bytes=0,cache_hits=0)
-    def page(self,url,allowed_urls,*,byte_limit=1_000_000):
+    def page(self,url,allowed_urls,*,byte_limit=1_000_000,json_html=False):
         if url not in allowed_urls or url not in captures: raise SourceFailure('Uncaptured page; no new network fetch')
         body=captures[url][1]
         if len(body.encode('utf-8'))>byte_limit: raise SourceFailure('Captured page exceeds reviewed recipe budget')

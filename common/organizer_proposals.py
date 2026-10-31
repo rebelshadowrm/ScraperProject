@@ -9,6 +9,7 @@ from urllib.parse import urljoin
 from bs4 import BeautifulSoup
 from common.organizer_contract import digest, public_url, timestamp, validate_plan, validate_value
 from common.organizer_profile_contract import official_social_label
+from common.organizer_source import source_html
 
 KINDS = {'organization_name', 'contact_url', 'social_links', 'contacts'}
 def validate_review_rules(rules):
@@ -105,7 +106,7 @@ def extract_profile_proposals(plan, page, body, observed_at):
     public_url(page['url'], plan['official_hosts'])
     if plan['sport'] not in page.get('sport_scope', []):
         raise ValueError('Review page is not mapped to this sport')
-    soup = BeautifulSoup(body, 'html.parser')
+    soup = BeautifulSoup(source_html(page,body), 'html.parser')
     for node in soup(['script', 'style', 'noscript', 'template']):
         node.decompose()
     proposals, holds = [], []

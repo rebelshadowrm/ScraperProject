@@ -4,7 +4,9 @@ Connections pin a validated public DNS address while TLS checks the original
 hostname. Redirects require explicit planned URLs; cookies/proxies are unused.
 """
 import http.client
+from html import escape
 import ipaddress
+import json
 import re
 import socket
 import ssl
@@ -170,7 +172,7 @@ class Fetcher:
         if policy and not policy.can_fetch(AGENT, url):
             raise SourceFailure('Robots disallows planned page')
 
-    def page(self, url, allowed_urls, *, byte_limit=1_000_000, redirect_hosts=None):
+    def page(self, url, allowed_urls, *, byte_limit=1_000_000, redirect_hosts=None, json_html=False):
         if type(byte_limit) is not int or not 1 <= byte_limit <= 8_000_000:
             raise ValueError('Page byte limit must be between one byte and 8 MB')
         if url in self.checked:
@@ -213,11 +215,13 @@ class Fetcher:
                 body = cached['body']
                 self.store.cache_put(url, body, cached['etag'], cached['modified'])
             elif status == 200:
-                if ('html' not in response_headers.get('content-type', '').lower()
+                content_type=response_headers.get('content-type', '').split(';',1)[0].strip().lower()
+                expected = content_type in {'application/json','application/javascript','text/javascript'} if json_html else 'html' in content_type
+                if (not expected
                         or response_headers.get('content-encoding', 'identity') != 'identity'):
-                    raise SourceFailure('Expected uncompressed source HTML')
+                    raise SourceFailure('Expected uncompressed source '+('JSON data' if json_html else 'HTML'))
                 body = data.decode('utf-8', errors='replace')
-                if '<' not in body or blocked_html(body):
+                if (not json_html and '<' not in body) or blocked_html(body):
                     raise SourceFailure('Source blocked or malformed; no bypass attempted')
                 self.store.cache_put(url, body, response_headers.get('etag'), response_headers.get('last-modified'))
             else:
@@ -229,8 +233,36 @@ class Fetcher:
         raise SourceFailure('Redirect budget exhausted')
 
 
+def source_html(page, body):
+    """Read one declared HTML/link string from public JSON; never execute code."""
+    document=page.get('json_html')
+    if not document:
+        return body
+    try:
+        if len(body.encode('utf-8'))>500_000:
+            raise ValueError('JSON document exceeds extraction limit')
+        assignment,separator,encoded=body.partition('=')
+        if not separator or assignment.strip()!=document['assignment']:
+            raise ValueError('JSON assignment changed')
+        value=json.loads(encoded.strip().removesuffix(';'))
+        for part in document['path']:
+            if not (isinstance(value,dict) and isinstance(part,str) or isinstance(value,list) and type(part) is int):
+                raise ValueError('JSON data path changed')
+            value=value[part]
+        if not isinstance(value,str) or not value.strip() or len(value.encode('utf-8'))>50_000:
+            raise ValueError('JSON HTML fragment is empty or exceeds extraction limit')
+        if document.get('format')=='link':
+            public_url(value)
+            if len(value)>2000:
+                raise ValueError('JSON link exceeds URL limit')
+            value='<a href="'+escape(value,quote=True)+'">Official account</a>'
+        return '<html><main id="source-fragment">'+value+'</main></html>'
+    except (ValueError,KeyError,IndexError,TypeError,RecursionError) as exc:
+        raise SourceFailure('JSON source recipe requires review; no value removed') from exc
+
+
 def extract_page(page, body, recipe):
-    soup = BeautifulSoup(body, 'html.parser')
+    soup = BeautifulSoup(source_html(page,body), 'html.parser')
     for node in soup(['script', 'style', 'noscript', 'template']):
         node.decompose()
     facts, missing = {}, []

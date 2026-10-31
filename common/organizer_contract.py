@@ -101,6 +101,17 @@ def validate_plan(plan, *, allow_disabled=False):
         public_url(page['url'], plan['official_hosts'])
         if type(page.get('byte_limit', 1_000_000)) is not int or not 1 <= page.get('byte_limit', 1_000_000) <= 8_000_000:
             raise ValueError('Recipe page byte limit must be between one byte and 8 MB')
+        if 'json_html' in page:
+            document = page['json_html']
+            if (not isinstance(document, dict) or not {'assignment','path'} <= set(document)
+                    or set(document) - {'assignment','path','format'} or document.get('format','html') not in ('html','link')
+                    or not isinstance(document['assignment'], str)
+                    or not re.fullmatch(r"[A-Za-z_$][\w$]*(?:\['[A-Za-z0-9_-]{1,80}'\])?", document['assignment'])
+                    or not isinstance(document['path'], list) or not 1 <= len(document['path']) <= 12
+                    or any(not (type(part) is int and 0 <= part <= 100
+                                or isinstance(part, str) and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,79}', part))
+                           for part in document['path'])):
+                raise ValueError('JSON HTML requires an exact assignment and bounded explicit data path')
         if 'review_rules' in page:
             from common.organizer_proposals import validate_review_rules
             validate_review_rules(page['review_rules'])

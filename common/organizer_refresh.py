@@ -59,7 +59,9 @@ def refresh(store, *, limit=10, sport=None, source=None, organizer=None, dry_run
                 profile_proposals = []
                 checked_times = []
                 for page in plan['pages']:
-                    url, body = fetcher.page(page['url'], {p['url'] for p in plan['pages']}, byte_limit=page.get('byte_limit', 1_000_000))
+                    document={'json_html':page['json_html']} if page.get('json_html') else {}
+                    url, body = fetcher.page(page['url'], {p['url'] for p in plan['pages']}, byte_limit=page.get('byte_limit', 1_000_000),
+                                            **({'json_html':True} if document else {}))
                     checked = store.cache_get(url)
                     if checked is None:
                         raise SourceFailure('Observations require retained source check evidence')
@@ -67,7 +69,7 @@ def refresh(store, *, limit=10, sport=None, source=None, organizer=None, dry_run
                     if page.get('review_rules'):
                         review_key = digest(dict(engine=2, kind='profile_review', url=url, body_digest=digest(body.replace('\r\n', '\n')),
                             recipe=plan['recipe_version'], rules=page['review_rules'], hosts=plan['official_hosts'],
-                            public_contacts=plan['permission'].get('public_contacts') is True))
+                            public_contacts=plan['permission'].get('public_contacts') is True, **document))
                         reviewed = store.extracted_get(review_key)
                         if reviewed is None:
                             reviewed = extract_profile_proposals(plan, dict(page, url=url), body, checked['checked_at'])
@@ -96,7 +98,7 @@ def refresh(store, *, limit=10, sport=None, source=None, organizer=None, dry_run
                         # Identity, v1/unverified and restricted contacts stay held.
                         report['profile_proposal_reviews']+=sum(item['kind'] not in transported for item in reviewed['proposals'])
                     cache_key = digest(dict(engine=1, url=url, body_digest=digest(body.replace('\r\n', '\n')),
-                                            recipe=plan['recipe_version'], rules=page['rules']))
+                                            recipe=plan['recipe_version'], rules=page['rules'], **document))
                     observed = store.extracted_get(cache_key)
                     if observed is None:
                         observed = extract_page(dict(page, url=url), body, plan['recipe_version'])

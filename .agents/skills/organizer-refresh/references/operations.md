@@ -218,6 +218,15 @@ an explicitly labelled name; the exact suffix is required, never inferred.
 Explicit business-contact text separated by BR/newlines may use `text_line:0`
 through `text_line:5`. Contact scalar rules support the same bounded line index;
 methods still pass email/phone validation, and missing lines never clear values.
+For a published public JSON assignment, a page may declare `json_html` with an
+exact `assignment` identifier and a `path` of at most twelve object keys/array
+indexes. The reader parses JSON data only, rejects changed paths/trailing code,
+and selects one HTML string before running the existing CSS rules. Optional
+`format:'link'` selects one literal HTTPS URL for existing social/link validation.
+The document/fragment limits are 500 KB/50 KB. Include the document rule in
+extraction-cache identity. Use only asset URLs actually published by the mapped
+official page, retain that association and source time, and preserve the normal
+HTTPS/robots/request budgets. Do not follow roster pages or extract player nodes.
 V1 retains these only as review proposals. V2 converts reviewed contact/social
 proposals into its group, subject to contact permission; organization names stay
 identity-review items. Use separate source plans for different group evidence

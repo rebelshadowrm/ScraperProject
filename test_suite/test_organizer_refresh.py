@@ -67,6 +67,33 @@ class OrganizerTests(unittest.TestCase):
                 validate_envelope(item)
         self.assertEqual(self.requested, [])
 
+    def test_declared_json_html_uses_normal_queue_and_never_falls_back_to_other_nodes(self):
+        page=self.p['pages'][0]
+        page['json_html']=dict(assignment='Pages',path=['about'])
+        page['rules']={'description':dict(selector='p',required_text=['Official program'])}
+        self.store.register([self.p])
+        body=('Pages = '+json.dumps({'about':'<p>Official program summary</p>','other':'<p>Wrong organization</p>'})+';').encode()
+        first=refresh(self.store,dry_run=False,fetcher=self.fetcher(body,headers={'content-type':'application/json'}))
+        self.assertEqual((first['changed'],first['failed']),(1,0))
+        self.assertEqual(json.loads(self.store.pending()[0]['envelope'])['field_candidates'][0]['value'],'Official program summary')
+        second=refresh(self.store,dry_run=False,fetcher=self.fetcher(body,headers={'content-type':'application/json'}),all_items=True)
+        self.assertEqual((second['changed'],second['failed'],second['extraction_cache_hits']),(0,0,1))
+        self.assertEqual(len(self.store.pending()),1)
+        # A revised data path must not reuse the old extraction cache.
+        page['json_html']['path']=['missing']
+        self.store.register([self.p])
+        third=refresh(self.store,dry_run=False,fetcher=self.fetcher(body,headers={'content-type':'application/json'}),all_items=True)
+        self.assertEqual(third['failed'],1)
+        self.assertEqual(len(self.store.pending()),1)
+
+    def test_json_transport_requires_explicit_recipe_and_accepts_plain_data(self):
+        body=b'Footer = {"facebook":"https://facebook.com/fixtureorganization"};'
+        url=self.p['pages'][0]['url']
+        allowed=self.fetcher(body,headers={'content-type':'application/json'})
+        self.assertEqual(allowed.page(url,{url},json_html=True),(url,body.decode()))
+        with self.assertRaisesRegex(SourceFailure,'Expected uncompressed source HTML'):
+            self.fetcher(body,headers={'content-type':'application/json'}).page(url,{url})
+
     def test_shared_page_read_before_reenable_is_not_redated_as_a_fresh_observation(self):
         page=self.p['pages'][0]['url'];fetcher=self.fetcher()
         captured='2026-10-31T00:00:00+00:00'

@@ -120,6 +120,12 @@ Dedicated authenticated GET `/api/acquisition/organizers` exposes only outstandi
 mapped field keys/server epochs, with keyset pagination. `poll` stores per-target
 cursors/backoff and field requests, waking only existing source plans with a
 recipe for that field. Unknown IDs/missing recipes are review items. A pending
+entry request additionally requires that mapping's actual contacts, social_links
+or contact_url recipe. A links-only About mapping cannot acknowledge a named
+contact refresh. Mixed requests retain only locally supported entry kinds; the
+other mappings/receiver markers remain independent. Unsupported mappings are
+reported with review_missing_recipe rather than fetched or falsely acknowledged.
+Legacy whole-field requests without entry keys keep their existing behavior. A pending
 request forces a new observation after a successful source check even if content
 is unchanged. The receiver clears only fresh eligible applied/unchanged markers
 inside its receipt transaction. Old exact receipts cannot clear newer requests;

@@ -11,6 +11,34 @@ from test_suite.test_organizer_refresh import plan
 
 
 class EntryRequestTests(unittest.TestCase):
+    def test_contact_refresh_does_not_wake_a_social_only_source_mapping(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store=OrganizerStore(Path(directory)/'state.sqlite3')
+            try:
+                source=plan();source['observation_version']=2
+                source['pages'][0]['review_rules']={'social_links':{'selector':'a.social','attribute':'href'}}
+                store.register([source])
+                request=dict(organizer_id=source['organizer_id'],source_id=source['source_id'],field_key='profileDetails',requested_at='2026-10-31T04:00:00Z',
+                    entry_requests=[dict(entry_key='contacts:name:official%20staff',requested_at='2026-10-31T04:00:00Z')])
+                self.assertEqual(store.request_refresh(source['destination'],source['sport'],request),'review_missing_recipe')
+                self.assertEqual(store.diagnostics()['refresh_requests'],0)
+            finally:store.close()
+
+    def test_mixed_entry_request_retains_only_entries_the_page_recipe_can_extract(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store=OrganizerStore(Path(directory)/'state.sqlite3')
+            try:
+                source=plan();source['observation_version']=2
+                source['pages'][0]['review_rules']={'social_links':{'selector':'a.social','attribute':'href'}}
+                store.register([source])
+                entries=[dict(entry_key=key,requested_at='2026-10-31T04:00:00Z') for key in ['contacts:name:official%20staff','socialLinks:instagram:official-fixture']]
+                request=dict(organizer_id=source['organizer_id'],source_id=source['source_id'],field_key='profileDetails',requested_at='2026-10-31T04:00:00Z',entry_requests=entries)
+                self.assertEqual(store.request_refresh(source['destination'],source['sport'],request),'queued')
+                saved=json.loads(store.db.execute('SELECT entry_requests FROM organizer_refresh_requests').fetchone()[0])
+                self.assertEqual(saved,[entries[1]])
+                self.assertEqual(request['entry_requests'],entries)
+            finally:store.close()
+
     def test_captured_source_time_is_preserved_and_default_refresh_is_annual(self):
         with tempfile.TemporaryDirectory() as directory:
             store=OrganizerStore(Path(directory)/'state.sqlite3')
@@ -33,12 +61,12 @@ class EntryRequestTests(unittest.TestCase):
         store.observed(source,{'profileDetails':dict(value=value,source_url=source['pages'][0]['url'],recipe=source['recipe_version'],digest=digest(value))})
         row=store.pending()[0]; item=json.loads(row['envelope'])
         request=dict(organizer_id=source['organizer_id'],source_id=source['source_id'],field_key='profileDetails',requested_at=item['observed_at'],
-                     entry_requests=[dict(entry_key=key,requested_at=item['observed_at']) for key in ('entry-left','entry-right')])
+                     entry_requests=[dict(entry_key=key,requested_at=item['observed_at']) for key in ('socialLinks:instagram:left','socialLinks:instagram:right')])
         store.request_refresh(source['destination'],source['sport'],request)
         receipt={key:item[key] for key in ('destination','sport_key','organizer_id','source_id','sequence','revision','observation_id','idempotency_key')}
         receipt.update(status='committed',fields={'profileDetails':dict(outcome='applied',reason='Partial automatic application',entries={
-            'entry-left':dict(outcome='applied',reason='Fresh eligible observation'),
-            'entry-right':dict(outcome='protected',reason='Owner disabled automation')})})
+            'socialLinks:instagram:left':dict(outcome='applied',reason='Fresh eligible observation'),
+            'socialLinks:instagram:right':dict(outcome='protected',reason='Owner disabled automation')})})
         return store,row,item,receipt,source,request
 
     def test_restart_retains_entry_epochs_and_partial_receipt_only_acknowledges_eligible_entry(self):
@@ -49,7 +77,7 @@ class EntryRequestTests(unittest.TestCase):
                 self.assertEqual(len(json.loads(store.db.execute('SELECT entry_requests FROM organizer_refresh_requests').fetchone()[0])),2)
                 store.receipt(row,receipt)
                 remaining=json.loads(store.db.execute('SELECT entry_requests FROM organizer_refresh_requests').fetchone()[0])
-                self.assertEqual([entry['entry_key'] for entry in remaining],['entry-right'])
+                self.assertEqual([entry['entry_key'] for entry in remaining],['socialLinks:instagram:right'])
                 self.assertEqual(store.db.execute('SELECT status FROM organizer_outbox').fetchone()[0],'received')
             finally: store.close()
 
@@ -59,7 +87,7 @@ class EntryRequestTests(unittest.TestCase):
             try:
                 missing=copy.deepcopy(receipt); del missing['fields']['profileDetails']['entries']
                 with self.assertRaisesRegex(ValueError,'pending entry outcomes'): store.receipt(row,missing)
-                invalid=copy.deepcopy(receipt); invalid['fields']['profileDetails']['entries']['entry-left']['outcome']='accepted-by-http'
+                invalid=copy.deepcopy(receipt); invalid['fields']['profileDetails']['entries']['socialLinks:instagram:left']['outcome']='accepted-by-http'
                 with self.assertRaises(ValueError): store.receipt(row,invalid)
                 self.assertEqual(len(store.pending()),1)
                 self.assertEqual(len(json.loads(store.db.execute('SELECT entry_requests FROM organizer_refresh_requests').fetchone()[0])),2)
@@ -70,7 +98,7 @@ class EntryRequestTests(unittest.TestCase):
             store,row,item,receipt,source,request=self.prepare(directory)
             try:
                 store.db.execute('UPDATE organizer_refresh_requests SET attempted_sequence=1'); store.db.commit()
-                request['entry_requests'].append(dict(entry_key='entry-third',requested_at=item['observed_at']))
+                request['entry_requests'].append(dict(entry_key='socialLinks:instagram:third',requested_at=item['observed_at']))
                 self.assertEqual(store.request_refresh(source['destination'],source['sport'],request),'queued')
                 saved=store.db.execute('SELECT * FROM organizer_refresh_requests').fetchone()
                 self.assertIsNone(saved['attempted_sequence'])

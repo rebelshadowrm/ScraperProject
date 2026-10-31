@@ -252,6 +252,15 @@ class OrganizerStore:
             supported.add('profileDetails')
         if request['field_key'] not in supported:
             return 'review_missing_recipe'
+        if request['field_key']=='profileDetails' and request.get('entry_requests'):
+            kinds={'contacts':'contacts','social_links':'socialLinks','contact_url':'sourceLinks'}
+            capabilities={kinds[kind] for page in plan['pages'] for kind in page.get('review_rules',{}) if kind in kinds}
+            entries=[entry for entry in request['entry_requests'] if entry['entry_key'].split(':',1)[0] in capabilities]
+            if not entries:
+                return 'review_missing_recipe'
+            # One organization can map About/social and staff pages separately.
+            # Never force a source to acknowledge an entry it cannot extract.
+            request={**request,'entry_requests':entries}
         with self.db:
             old = self.db.execute('SELECT requested_epoch,entry_requests FROM organizer_refresh_requests WHERE identity=? AND field_key=?', (identity, request['field_key'])).fetchone()
             if old and old['requested_epoch'] >= when:

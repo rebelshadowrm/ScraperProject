@@ -1,0 +1,89 @@
+"""Qualification preserves real records; bounded discovery never implies delivery."""
+import copy
+import unittest
+from unittest.mock import patch
+from common.organizer_inventory import audit_inventory
+from common.organizer_discovery import page_candidates, discover_organization
+from common.organizer_source import Fetcher, SourceFailure, blocked_html
+from common.organizer_store import OrganizerStore
+from test_suite.test_organizer_refresh import plan
+from common.organizer_contract import validate_plan
+
+
+class InventoryDiscoveryTests(unittest.TestCase):
+    def test_visible_challenge_is_blocked_but_ordinary_captcha_asset_is_not(self):
+        self.assertTrue(blocked_html('<html><title>Just a moment</title><body>Verify you are human</body></html>'))
+        self.assertTrue(blocked_html('<html><script src="/cf-chl-challenge"></script></html>'))
+        self.assertFalse(blocked_html('<html><script src="recaptcha.js"></script><body><main>Official program information</main></body></html>'))
+    def snapshot(self):
+        row = dict(id='00000000-0000-4000-8000-000000000001', name='Real operator', sport='softball',
+                   canonical_website_url='https://official.example.test/', description='', primary_region='IL',
+                   city='', state='', contact_email=None, contact_phone=None, profile_details={}, field_sources={},
+                   merged_into_organization_id=None, record_kind='organization', managers=0, creation_source='scraper')
+        return dict(captured_at='2026-10-30T12:00:00Z', scope='offline fixture', sports={'softball':dict(
+            organizations=[row],aliases=[],domains=[],provider_associations=[],sources=[],mappings=[])})
+
+    def test_managed_incomplete_profile_is_preserved_and_not_claimed_qualified(self):
+        value=self.snapshot(); value['sports']['softball']['organizations'][0]['managers']=1
+        report=audit_inventory(value)
+        self.assertEqual(report['organizations'][0]['classification'],'already_legitimate_managed')
+        self.assertEqual(report['summary']['softball']['qualified_independent'],0)
+
+    def test_merged_and_provider_records_do_not_inflate_candidate_denominator(self):
+        value=self.snapshot(); rows=value['sports']['softball']['organizations']
+        rows.extend([{**rows[0],'id':'prior','merged_into_organization_id':rows[0]['id']},
+                     {**rows[0],'id':'provider','record_kind':'import_provider'}])
+        report=audit_inventory(value)
+        self.assertEqual(report['summary']['softball']['all_records'],3)
+        self.assertEqual(report['summary']['softball']['inventory_candidates'],1)
+
+    def test_qualification_requires_more_than_a_url_and_generic_description(self):
+        value=self.snapshot(); row=value['sports']['softball']['organizations'][0]
+        row['description']='Real operator publishes information about softball on its official website.'
+        row['profile_details']={'socialLinks':[{'label':'Instagram','url':'https://instagram.com/official-fixture'}]}
+        self.assertFalse(audit_inventory(value)['organizations'][0]['qualification_complete'])
+        row['description']='Our nonprofit organization has provided year-round softball instruction and community programs since 1984.'
+        self.assertTrue(audit_inventory(value)['organizations'][0]['qualification_complete'])
+
+    def test_second_pass_does_not_guess_a_homepage_from_domain_or_name(self):
+        value=self.snapshot(); row=value['sports']['softball']['organizations'][0]; row['canonical_website_url']=None
+        value['sports']['softball']['domains']=[dict(organization_id=row['id'],domain='official.example.test')]
+        self.assertIsNone(audit_inventory(value,second_pass=True)['organizations'][0]['canonical_url'])
+
+    def test_discovery_keeps_actual_contact_link_and_no_inferred_director_or_roster(self):
+        facts,links=page_candidates('https://official.example.test/', '<html><main><p>Our organization has provided softball instruction and community programs since 1984.</p><div>Player roster <a href="mailto:minor@example.test">Pat</a></div><a href="/office">Contact us</a></main><footer><a href="mailto:office@example.test">Business office</a><a href="https://instagram.com/official-fixture">Instagram</a></footer></html>')
+        self.assertIn('office@example.test',[fact['value'] for fact in facts if fact['field']=='contactEmail'])
+        self.assertNotIn('minor@example.test',[fact['value'] for fact in facts])
+        self.assertFalse(any(fact['field']=='contacts' for fact in facts))
+        self.assertEqual(links[0]['url'],'https://official.example.test/office')
+
+    def test_provider_switch_is_checked_before_discovery_network(self):
+        row=dict(organizer_id='existing',sport='baseball',name='Restricted',canonical_url='https://playncs.com/')
+        with patch('common.softball_access.require_access',side_effect=RuntimeError('locally disabled')):
+            report=discover_organization(row,None)
+        self.assertEqual(report['pages'],[])
+        self.assertIn('locally disabled',report['holds'][0])
+
+    def test_recipe_page_budget_is_bounded_and_injected_transport_cannot_escape(self):
+        value=copy.deepcopy(plan()); value['pages'][0]['byte_limit']=3_000_000
+        validate_plan(value)
+        value['pages'][0]['byte_limit']=8_000_001
+        with self.assertRaises(ValueError): validate_plan(value)
+        with OrganizerStoreForTest() as store:
+            fetch=Fetcher(store,domain_delay=1,request=lambda *_:(200,{'content-type':'text/html'},b'x'*50))
+            with self.assertRaises(SourceFailure): fetch.read('https://official.example.test/',byte_limit=49)
+            self.assertEqual(fetch.metrics['bytes'],50)
+
+
+class OrganizerStoreForTest:
+    def __enter__(self):
+        import tempfile
+        from pathlib import Path
+        self.temp=tempfile.TemporaryDirectory()
+        self.store=OrganizerStore(Path(self.temp.name)/'organizers.sqlite3')
+        return self.store
+    def __exit__(self,*args):
+        self.store.close(); self.temp.cleanup()
+
+
+if __name__=='__main__': unittest.main()

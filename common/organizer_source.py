@@ -5,6 +5,7 @@ hostname. Redirects require explicit planned URLs; cookies/proxies are unused.
 """
 import http.client
 import ipaddress
+import re
 import socket
 import ssl
 import time
@@ -23,6 +24,19 @@ class SourceFailure(RuntimeError):
     def __init__(self, reason, retry_after=0):
         super().__init__(reason)
         self.retry_after = retry_after
+
+
+def blocked_html(body):
+    """Challenge text is distinct from an ordinary site's CAPTCHA asset URLs.
+
+    No challenge is solved, form submitted or protected page bypassed.
+    """
+    soup = BeautifulSoup(body[:20000], 'html.parser')
+    for node in soup(['script', 'style', 'noscript']):
+        node.decompose()
+    visible = ' '.join(soup.get_text(' ', strip=True).lower().split())
+    return any(marker in visible for marker in ('verify you are human', 'verify that you are human',
+               'just a moment', 'complete the captcha', 'please solve the captcha')) or 'cf-chl-' in body[:10000].lower()
 
 
 def retry_after(value):
@@ -55,6 +69,7 @@ class Fetcher:
         self.robots = {}
         self.checked = {}
         self.cooldown = {}
+        self._read_limit = 1_000_000
 
     def _request(self, url, headers, timeout):
         parsed = public_url(url)
@@ -76,7 +91,7 @@ class Fetcher:
                     raise SourceFailure('Run time budget exhausted')
                 chunk = response.read(16384)
                 self.metrics['bytes'] += len(chunk)
-                if len(body) + len(chunk) > 1_000_000 or self.metrics['bytes'] > self.byte_budget:
+                if len(body) + len(chunk) > self._read_limit or self.metrics['bytes'] > self.byte_budget:
                     raise SourceFailure('Source byte budget exhausted')
                 if not chunk:
                     break
@@ -85,7 +100,9 @@ class Fetcher:
         finally:
             connection.close()
 
-    def read(self, url, headers=None):
+    def read(self, url, headers=None, *, byte_limit=1_000_000):
+        if type(byte_limit) is not int or not 1 <= byte_limit <= 8_000_000:
+            raise ValueError('Page byte limit must be between one byte and 8 MB')
         host = public_url(url).hostname
         if time.time() < self.cooldown.get(host, 0):
             raise SourceFailure('Domain Retry-After cooldown', self.cooldown[host] - time.time())
@@ -98,12 +115,18 @@ class Fetcher:
             time.sleep(wait)
         self.metrics['requests'] += 1
         self.last_domain[host] = time.monotonic()
+        self._read_limit = byte_limit
+        bytes_before = self.metrics['bytes']
         try:
             status, response_headers, body = self.request(url, {'User-Agent': AGENT,
                 'Accept': 'text/html,text/plain', 'Accept-Encoding': 'identity', **(headers or {})},
                 min(10, max(0.1, self.deadline - time.monotonic())))
         except (OSError, http.client.HTTPException) as exc:
             raise SourceFailure('Source transport failure: ' + type(exc).__name__) from exc
+        if self.metrics['bytes'] == bytes_before:
+            self.metrics['bytes'] += len(body)
+        if len(body) > byte_limit or self.metrics['bytes'] > self.byte_budget:
+            raise SourceFailure('Source byte budget exhausted')
         if status in (429, 503):
             delay = max(60, retry_after(response_headers.get('retry-after')))
             self.cooldown[host] = time.time() + delay
@@ -133,14 +156,20 @@ class Fetcher:
         if policy and not policy.can_fetch(AGENT, url):
             raise SourceFailure('Robots disallows planned page')
 
-    def page(self, url, allowed_urls):
+    def page(self, url, allowed_urls, *, byte_limit=1_000_000, redirect_hosts=None):
+        if type(byte_limit) is not int or not 1 <= byte_limit <= 8_000_000:
+            raise ValueError('Page byte limit must be between one byte and 8 MB')
         if url in self.checked:
+            if len(self.checked[url][1].encode('utf-8')) > byte_limit:
+                raise SourceFailure('Cached source exceeds recipe page byte limit')
             self.metrics['cache_hits'] += 1
             return self.checked[url]
         original = url
         for _ in range(3):
             if url not in allowed_urls:
-                raise SourceFailure('Redirect requires an explicitly planned public page')
+                if not redirect_hosts:
+                    raise SourceFailure('Redirect requires an explicitly planned public page')
+                public_url(url, redirect_hosts)
             self.allowed(url)
             cached = self.store.cache_get(url)
             headers = {}
@@ -150,7 +179,7 @@ class Fetcher:
                 if cached['modified']:
                     headers['If-Modified-Since'] = cached['modified']
             self.metrics['pages'] += 1
-            status, response_headers, data = self.read(url, headers)
+            status, response_headers, data = self.read(url, headers, byte_limit=byte_limit)
             if status in (301, 302, 303, 307, 308):
                 url = urljoin(url, response_headers.get('location', ''))
                 public_url(url)
@@ -164,12 +193,13 @@ class Fetcher:
                         or response_headers.get('content-encoding', 'identity') != 'identity'):
                     raise SourceFailure('Expected uncompressed source HTML')
                 body = data.decode('utf-8', errors='replace')
-                if ('<' not in body or any(marker in body[:10000].lower() for marker in
-                        ('verify you are human', 'just a moment', 'cf-chl-', 'captcha'))):
+                if '<' not in body or blocked_html(body):
                     raise SourceFailure('Source blocked or malformed; no bypass attempted')
                 self.store.cache_put(url, body, response_headers.get('etag'), response_headers.get('last-modified'))
             else:
                 raise SourceFailure('Source unavailable: ' + str(status))
+            if len(body.encode('utf-8')) > byte_limit:
+                raise SourceFailure('Cached source exceeds recipe page byte limit')
             self.checked[original] = self.checked[url] = (url, body)
             return url, body
         raise SourceFailure('Redirect budget exhausted')
@@ -196,6 +226,8 @@ def extract_page(page, body, recipe):
                     continue
                 raw = raw[len(prefix):]
             value = ' '.join(raw.split())
+            if rule.get('text_sentences'):
+                value = ' '.join(re.split(r'(?<=[.!?])\s+', value)[:rule['text_sentences']])
             if value and value not in values:
                 values.append(value)
         if len(values) != 1:

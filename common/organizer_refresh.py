@@ -62,7 +62,7 @@ def refresh(store, *, limit=10, sport=None, source=None, organizer=None, dry_run
                 facts = {}
                 profile_proposals = []
                 for page in plan['pages']:
-                    url, body = fetcher.page(page['url'], {p['url'] for p in plan['pages']})
+                    url, body = fetcher.page(page['url'], {p['url'] for p in plan['pages']}, byte_limit=page.get('byte_limit', 1_000_000))
                     if page.get('review_rules'):
                         checked = store.cache_get(url)
                         if checked is None:

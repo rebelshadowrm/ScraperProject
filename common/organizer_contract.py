@@ -99,6 +99,8 @@ def validate_plan(plan, *, allow_disabled=False):
     seen = set()
     for page in plan['pages']:
         public_url(page['url'], plan['official_hosts'])
+        if type(page.get('byte_limit', 1_000_000)) is not int or not 1 <= page.get('byte_limit', 1_000_000) <= 8_000_000:
+            raise ValueError('Recipe page byte limit must be between one byte and 8 MB')
         if 'review_rules' in page:
             from common.organizer_proposals import validate_review_rules
             validate_review_rules(page['review_rules'])
@@ -112,6 +114,9 @@ def validate_plan(plan, *, allow_disabled=False):
                 raise ValueError('Unsupported field or missing deterministic selector')
             if rule.get('attribute') not in (None, 'content', 'href'):
                 raise ValueError('Unsupported extraction attribute')
+            if 'text_sentences' in rule and (field != 'description' or rule.get('attribute') is not None
+                    or type(rule['text_sentences']) is not int or not 1 <= rule['text_sentences'] <= 3):
+                raise ValueError('Only one to three source description sentences may be selected')
             required_text = rule.get('required_text', [])
             if (not isinstance(required_text, list) or len(required_text) > 8
                     or any(not isinstance(term, str) or not term.strip() or len(term) > 120 for term in required_text)):

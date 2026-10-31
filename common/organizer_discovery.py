@@ -1,0 +1,132 @@
+"""Bounded one-time official-page discovery using the existing source transport.
+
+Produces source-backed candidates/recipes, never publication or authority grants.
+Routine refresh executes reviewed recipes, not this discovery pass.
+"""
+import re
+from urllib.parse import urljoin, urlsplit, urlunsplit
+
+from bs4 import BeautifulSoup
+from common.organizer_contract import GATED_SOURCE_DOMAINS, digest, public_url, utcnow
+from common.organizer_inventory import meaningful_about
+from common.organizer_profile_contract import official_social_label
+from common.organizer_source import SourceFailure
+
+
+def css_path(node):
+    pieces = []
+    while node and node.name and node.name != '[document]':
+        if node.get('id') and re.fullmatch(r'[A-Za-z][\w-]*', node['id']):
+            pieces.insert(0, '#' + node['id'])
+            break
+        siblings = node.parent.find_all(node.name, recursive=False) if node.parent else [node]
+        index = next(i for i, sibling in enumerate(siblings, 1) if sibling is node)
+        pieces.insert(0, f'{node.name}:nth-of-type({index})')
+        node = node.parent
+    return ' > '.join(pieces)
+
+
+def page_candidates(url, body):
+    soup = BeautifulSoup(body, 'html.parser')
+    for node in soup(['script','style','noscript','template']):
+        node.decompose()
+    facts, links = [], []
+    about_page = bool(re.search(r'about|mission|who-we-are', url, re.I))
+    paragraphs = soup.select('main p, article p, [class*="about"] p, footer p')
+    if about_page:
+        paragraphs = [node for node in soup.select('p, td, div, section') if not node.find(['p','div','td','section'])
+                      and not node.find_parent(['nav','header','footer'])]
+    for node in paragraphs:
+        text = ' '.join(node.get_text(' ', strip=True).split())
+        transform = {}
+        if about_page and len(text) > 1200:
+            text = ' '.join(re.split(r'(?<=[.!?])\s+', text)[:2])
+            transform = {'text_sentences':2}
+        if not 60 <= len(text) <= 1200 or not meaningful_about(text):
+            continue
+        if not re.search(r'\b(we|our|mission|founded|organization|dedicated|since|committed|serving|host of|provides)\b', text, re.I):
+            continue
+        if re.search(r'cookie|privacy policy|all rights reserved|subscribe|sign up|password|javascript', text, re.I):
+            continue
+        facts.append(dict(field='description', value=text, source_url=url, selector=css_path(node),
+                          kind='source_paragraph', evidence=text, recipe_id='official-discovery-1', **transform))
+    for node in soup.select('a[href]'):
+        raw = node.get('href', '').strip()
+        label = ' '.join(node.get_text(' ', strip=True).split())
+        if raw.startswith(('mailto:', 'tel:')):
+            business_context = bool(re.search(r'contact|staff|leadership', url, re.I) or node.find_parent(['footer', 'address'])
+                                    or node.find_parent(class_=re.compile(r'contact', re.I)))
+            context = node.parent.get_text(' ', strip=True)
+            if not business_context or re.search(r'roster|player|athlete|registrant', context, re.I):
+                continue
+            value = raw.split(':',1)[1].split('?')[0].strip()
+            if value:
+                facts.append(dict(field='contactEmail' if raw.startswith('mailto:') else 'contactPhone', value=value,
+                                  source_url=url, selector=css_path(node), attribute='href', strip_prefix=raw.split(':')[0]+':',
+                                  evidence=label or raw, kind='explicit_business_method_candidate', recipe_id='official-discovery-1'))
+            continue
+        target = urljoin(url, raw)
+        try:
+            public_url(target)
+        except (ValueError, TypeError):
+            continue
+        social = official_social_label(target)
+        if social:
+            facts.append(dict(field='socialLinks', value={'label':social, 'url':target}, source_url=url,
+                              selector=css_path(node), attribute='href', evidence=label or target,
+                              kind='official_account_link', recipe_id='official-discovery-1'))
+        if re.search(r'\b(about|mission|contact|staff|directors?|leadership|who we are|our team)\b', label, re.I) and not social:
+            links.append(dict(url=target, label=label, source_url=url, selector=css_path(node)))
+    # Names/director roles require separately reviewed bounded staff-card recipes.
+    # Bare mailto links never assert a named person or director.
+    unique = {digest((fact['field'],fact['value'])):fact for fact in facts}
+    return list(unique.values()), list({entry['url']:entry for entry in links}.values())
+
+
+def discover_organization(row, fetcher, *, page_limit=3, byte_limit=3_000_000):
+    url = row.get('canonical_url')
+    result = dict(organizer_id=row['organizer_id'], sport=row['sport'], name=row['name'],
+                  original_url=url, checked_at=utcnow(), pages=[], candidates=[], discovered_links=[], holds=[])
+    if not url:
+        result['holds'].append('No established official URL; no name-only guess')
+        return result
+    parsed = public_url(url)
+    hosts = {parsed.hostname}
+    hosts.add(parsed.hostname[4:] if parsed.hostname.startswith('www.') else 'www.' + parsed.hostname)
+    # Respect inherited provider access gates, even during one-time discovery.
+    from common.softball_access import require_access
+    try:
+        for domain, gate in GATED_SOURCE_DOMAINS.items():
+            if any(host == domain or host.endswith('.'+domain) for host in hosts):
+                require_access(gate)
+    except RuntimeError as error:
+        result['holds'].append(str(error))
+        return result
+    queue = [url]
+    seen = set()
+    while queue and len(seen) < page_limit:
+        page = queue.pop(0)
+        if page in seen:
+            continue
+        seen.add(page)
+        parts = urlsplit(page)
+        targets = {urlunsplit(('https',host,parts.path or '/',parts.query,'')) for host in hosts}
+        try:
+            resolved, body = fetcher.page(page, targets, byte_limit=byte_limit, redirect_hosts=hosts)
+            candidates, links = page_candidates(resolved, body)
+            result['pages'].append(dict(url=resolved, digest=digest(body), checked_at=utcnow(), body_bytes=len(body.encode('utf-8'))))
+            result['candidates'].extend(candidates)
+            for link in links:
+                if urlsplit(link['url']).hostname not in hosts:
+                    continue
+                result['discovered_links'].append(link)
+                if re.search(r'contact',link['label'],re.I):
+                    result['candidates'].append(dict(field='sourceLinks',value={'label':'Contact','url':link['url']},source_url=resolved,
+                                                    selector=link['selector'],attribute='href',evidence=link['label'],
+                                                    kind='actual_contact_link',recipe_id='official-discovery-1'))
+                if link['url'] not in seen and len(queue) < 8:
+                    queue.append(link['url'])
+        except (SourceFailure, ValueError) as error:
+            result['holds'].append(dict(url=page, reason=str(error)))
+    result['candidates'] = list({digest((fact['field'],fact['value'],fact['source_url'])):fact for fact in result['candidates']}.values())
+    return result

@@ -1,9 +1,23 @@
 """Organizer v2 group contract; no authority or implicit source removals."""
 import re
+from urllib.parse import urlsplit
 from common.organizer_contract import canonical, digest, public_url, validate_value
 
 SOCIAL_HOSTS = {'facebook.com': 'Facebook', 'instagram.com': 'Instagram', 'twitter.com': 'X',
                 'x.com': 'X', 'youtube.com': 'YouTube', 'linkedin.com': 'LinkedIn', 'tiktok.com': 'TikTok'}
+
+HOSTING_VENDOR_SOCIALS = {
+    ('facebook.com', '/wix'), ('twitter.com', '/wix'), ('x.com', '/wix'),
+    ('instagram.com', '/wix'), ('youtube.com', '/user/wix'),
+    ('facebook.com', '/squarespace'), ('twitter.com', '/squarespace'),
+    ('x.com', '/squarespace'), ('instagram.com', '/squarespace'),
+    ('facebook.com', '/pages/ehost/396677323864645'),
+}
+
+
+def hosting_vendor_social(value):
+    parsed = urlsplit(value)
+    return ((parsed.hostname or '').removeprefix('www.'), parsed.path.rstrip('/').casefold()) in HOSTING_VENDOR_SOCIALS
 
 
 def official_social_label(value):
@@ -14,6 +28,12 @@ def official_social_label(value):
     if (parsed.path not in ('', '/') and not re.search(
             r'shar(?:e|er)|intent|login|/groups/|/posts/|/videos/|/reel/|/p/|/status/|/embed/|/plugins/|/watch|permalink\.php|photo\.php', value, re.I)):
         return SOCIAL_HOSTS.get(host)
+
+
+def source_social_label(value):
+    """Automatic source facts exclude known template publishers, not human links."""
+    label = official_social_label(value)
+    return label if label and not hosting_vendor_social(value) else None
 
 
 def normalize_profile_group(value):

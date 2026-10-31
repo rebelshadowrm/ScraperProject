@@ -273,6 +273,17 @@ similar name or shared host alone grants no identity or sport mapping. Short
 source-authored metadata and bounded sentence excerpts can use existing scalar
 recipe rules. Keep these private reviewed plans and per-field previews with the
 actual original source-check timestamps.
+Report linked community/event groups separately from supported organization
+accounts. Automatic discovery/extraction excludes exact known hosting-vendor
+accounts, including Wix/Squarespace template links. This does not delete old
+values or change human link editing; retain existing vendor entries as explicit
+data-quality holds rather than counting them as usable organization socials.
+Keep corporate/base locations distinct from tournament venues and operating
+regions. Retain the exact address/role context with reviewed field recipes.
+For acceptance, capture the public API before and after delivery as well as raw
+database values. Ambiguous stored contacts may be withheld publicly. Count unique
+profile gains, observation receipts and field outcomes separately; compare a
+later cohort against its previous selected proof before claiming new progress.
 Discovery retains declared Enter Site/Visit Website destinations, including
 legacy HTTP links, as identity-review evidence. It does not automatically fetch
 external domains or HTTP targets. Verify the published link, HTTPS access and

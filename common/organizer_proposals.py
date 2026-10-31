@@ -8,7 +8,7 @@ from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
 from common.organizer_contract import digest, public_url, timestamp, validate_plan, validate_value
-from common.organizer_profile_contract import official_social_label
+from common.organizer_profile_contract import source_social_label
 from common.organizer_source import source_html
 
 KINDS = {'organization_name', 'contact_url', 'social_links', 'contacts'}
@@ -130,7 +130,7 @@ def extract_profile_proposals(plan, page, body, observed_at):
                 for node in nodes:
                     raw = _text(node, rule)
                     value_url, parsed = _link(raw, page['url'])
-                    label = official_social_label(value_url)
+                    label = source_social_label(value_url)
                     if not label:
                         continue
                     links[value_url] = dict(label=label, url=value_url)

@@ -24,6 +24,24 @@ HTML = '''<html><h1>Fixture Association</h1><main>
 
 
 class ProposalTests(unittest.TestCase):
+    def test_hosting_vendor_accounts_are_not_automatic_organization_social_facts(self):
+        from common.organizer_discovery import page_candidates
+        from common.organizer_profile_contract import official_social_label
+        vendors=['https://www.facebook.com/wix?ref=footer','https://instagram.com/Squarespace/',
+                 'https://www.facebook.com/pages/Ehost/396677323864645']
+        decorated=HTML.replace('</footer>',''.join('<a href="'+url+'">Template link</a>' for url in vendors)+'</footer>')
+        social=next(p for p in self.extract(decorated)['proposals'] if p['kind']=='social_links')['value']
+        self.assertEqual({row['label'] for row in social},{'Facebook','Instagram'})
+        self.assertTrue(all('fixture-association' in row['url'] for row in social))
+        candidates,_=page_candidates(self.page['url'],decorated,organization_name='Fixture Association')
+        self.assertTrue(all('fixture-association' in row['value']['url'] for row in candidates if row['field']=='socialLinks'))
+        self.page['review_rules']={'social_links':dict(selector='a[href]',attribute='href')}
+        held=self.extract('<html>'+''.join('<a href="'+url+'">Template link</a>' for url in vendors)+'</html>')
+        self.assertEqual(held['proposals'],[])
+        self.assertEqual(held['holds'][0]['action'],'retain_last_known_no_empty_proposal')
+        # Wire/catalog validity and human link editing remain independent.
+        self.assertEqual(official_social_label('https://facebook.com/wix'),'Facebook')
+
     def test_explicit_br_lines_extract_named_business_methods_and_hold_missing_lines(self):
         from common.organizer_source import extract_page
         self.page['review_rules']['contacts']=dict(selector='article.business',purpose='organization_business_contacts',fields={'name':dict(selector='span',text_line=0),'phone':dict(selector='span',text_line=1),'email':dict(selector='a')})

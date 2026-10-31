@@ -10,7 +10,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 from bs4 import BeautifulSoup
 from common.organizer_contract import GATED_SOURCE_DOMAINS, digest, public_url, utcnow
 from common.organizer_inventory import meaningful_about
-from common.organizer_profile_contract import official_social_label
+from common.organizer_profile_contract import source_social_label
 from common.organizer_source import SourceFailure
 
 
@@ -98,7 +98,7 @@ def page_candidates(url, body, *, organization_name=None):
                 except (ValueError,TypeError):continue
                 links.append(dict(url=target,label=label,source_url=url,selector=css_path(node),disposition='review_legacy_http_gateway'))
             continue
-        social = official_social_label(target)
+        social = source_social_label(target)
         if social:
             facts.append(dict(field='socialLinks', value={'label':social, 'url':target}, source_url=url,
                               selector=css_path(node), attribute='href', evidence=label or target,

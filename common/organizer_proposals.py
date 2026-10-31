@@ -36,7 +36,8 @@ def validate_review_rules(rules):
                     raise ValueError('Contact fields need bounded selectors within each card')
                 if spec.get('attribute') not in (None, 'href'):
                     raise ValueError('Unsupported business-contact attribute')
-                if spec.get('strip_prefix') not in (None, 'mailto:', 'tel:'):
+                if spec.get('strip_prefix') not in (None, 'mailto:', 'tel:') and not (
+                        field == 'phone' and spec.get('strip_prefix') == 'Phone:' and not spec.get('attribute')):
                     raise ValueError('Unsupported business-contact prefix')
                 if 'direct_text' in spec and (type(spec['direct_text']) is not bool or field not in ('name','role') or spec.get('attribute')):
                     raise ValueError('Direct text is only supported for explicit contact names/roles')

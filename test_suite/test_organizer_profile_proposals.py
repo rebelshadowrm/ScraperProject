@@ -24,6 +24,15 @@ HTML = '''<html><h1>Fixture Association</h1><main>
 
 
 class ProposalTests(unittest.TestCase):
+    def test_explicit_text_phone_prefix_keeps_named_role_and_missing_phone_held(self):
+        self.page['review_rules']['contacts']['fields']['phone']=dict(selector='p.phone',strip_prefix='Phone:')
+        html=HTML.replace('<a class="phone" href="tel:555-555-0100">Call</a>','<p class="phone">Phone: 555-555-0100</p>')
+        contact=next(p for p in self.extract(html)['proposals'] if p['kind']=='contacts')['value'][0]
+        self.assertEqual((contact['name'],contact['role'],contact['phone']),('Pat Smith','Office coordinator','555-555-0100'))
+        self.assertTrue(any(h['kind']=='contacts' for h in self.extract(html.replace('Phone:','Unknown:'))['holds']))
+        self.page['review_rules']['contacts']['fields']['email']['strip_prefix']='Phone:'
+        with self.assertRaises(ValueError):validate_review_rules(self.page['review_rules'])
+
     def test_explicit_direct_name_text_excludes_nested_role_without_guessing_from_email(self):
         self.page['review_rules']['contacts']['fields']['name']['direct_text']=True
         result=self.extract(HTML.replace('Pat Smith</b>','Pat Smith<small>Nested job label</small></b>'))

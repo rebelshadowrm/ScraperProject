@@ -209,6 +209,9 @@ rules require an actual href attribute. Business-contact rules require
 `purpose:organization_business_contacts`, a bounded card selector and explicit
 within-card field selectors; they never scan player rosters. See
 `test_suite/test_organizer_profile_proposals.py` for an executable recipe.
+Explicit name/role selectors may use `direct_text:true` when a nested element
+contains a separate job label. A phone text selector may strip the literal
+`Phone:` prefix; missing/mismatched labels still hold that contact subgroup.
 V1 retains these only as review proposals. V2 converts reviewed contact/social
 proposals into its group, subject to contact permission; organization names stay
 identity-review items. Use separate source plans for different group evidence
@@ -255,6 +258,23 @@ similar name or shared host alone grants no identity or sport mapping. Short
 source-authored metadata and bounded sentence excerpts can use existing scalar
 recipe rules. Keep these private reviewed plans and per-field previews with the
 actual original source-check timestamps.
+
+An already established, independently verified destination may receive useful
+partial facts while About/social qualification evidence is still missing. This
+does not qualify a new organization or authorize an empty-shell creation. Keep
+full qualification, source extraction and applied-value counts separate. A
+shared parent site or director name alone cannot establish that mapping.
+
+Inventory reporting must enumerate every current organization and preserve
+historical/non-organization exclusions. Count unique organizations separately
+from source pages, mappings, observations, field outcomes and contact/link entry
+outcomes. A receipt can contain several fields; HTTP success and unchanged
+proposals are not new profile information. Reconcile normalized before/after
+database/API values, excluding provenance-only changes, and retain explicit
+per-organization source/identity holds. Report original value presence separately
+from source-confirmed completeness; imported boilerplate or template contacts
+must not inflate usable data. Source completeness does not require an owner
+visual review; shared UI/release acceptance remains with its integration owner.
 
 Conditional GET remains preferred. A conditional500/502/504 response without
 Retry-After permits one full GET of the same validated page, within the same

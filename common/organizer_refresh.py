@@ -67,7 +67,9 @@ def refresh(store, *, limit=10, sport=None, source=None, organizer=None, dry_run
                         raise SourceFailure('Observations require retained source check evidence')
                     checked_times.append(checked['checked_at'])
                     if page.get('review_rules'):
-                        review_key = digest(dict(engine=2, kind='profile_review', url=url, body_digest=digest(body.replace('\r\n', '\n')),
+                        # Re-extract legacy cached groups with the current source
+                        # quality filter; retain old cache/receipt history intact.
+                        review_key = digest(dict(engine=3, kind='profile_review', url=url, body_digest=digest(body.replace('\r\n', '\n')),
                             recipe=plan['recipe_version'], rules=page['review_rules'], hosts=plan['official_hosts'],
                             public_contacts=plan['permission'].get('public_contacts') is True, **document))
                         reviewed = store.extracted_get(review_key)

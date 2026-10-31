@@ -3,6 +3,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from common.organizer_proposals import extract_profile_proposals, validate_review_rules
 from common.organizer_store import OrganizerStore
@@ -24,6 +25,33 @@ HTML = '''<html><h1>Fixture Association</h1><main>
 
 
 class ProposalTests(unittest.TestCase):
+    def test_old_social_extraction_cache_cannot_restore_filtered_vendor_facts(self):
+        from common.organizer_contract import digest
+        from common.organizer_profile_contract import official_social_label
+        self.plan['observation_version']=2
+        self.plan['permission']['public_contacts']=True
+        page=dict(self.page,rules={'description':dict(selector='h1')},review_rules={'social_links':dict(selector='footer a[href]',attribute='href')})
+        self.plan['pages']=[page]
+        body=HTML.replace('</footer>','<a href="https://facebook.com/wix">Template</a></footer>')
+        with patch('common.organizer_proposals.source_social_label',official_social_label):
+            legacy=extract_profile_proposals(self.plan,page,body,self.checked)
+        self.assertIn('https://facebook.com/wix',str(legacy))
+        legacy_key=digest(dict(engine=2,kind='profile_review',url=page['url'],body_digest=digest(body.replace('\r\n','\n')),
+                               recipe=self.plan['recipe_version'],rules=page['review_rules'],hosts=self.plan['official_hosts'],public_contacts=True))
+        with tempfile.TemporaryDirectory() as directory:
+            store=OrganizerStore(Path(directory)/'state.sqlite3')
+            try:
+                store.register([self.plan]);store.extracted_put(legacy_key,legacy)
+                def request(url,headers,timeout):
+                    return (200,{},b'User-agent: *\nAllow: /') if url.endswith('/robots.txt') else (200,{'content-type':'text/html'},body.encode())
+                fetcher=Fetcher(store,request=request);fetcher.domain_delay=0
+                result=refresh(store,dry_run=False,fetcher=fetcher)
+                self.assertEqual(result['failed'],0)
+                self.assertNotIn('facebook.com/wix',store.pending()[0]['envelope'])
+                self.assertEqual(result['profile_extractions'],1)
+                self.assertEqual(store.extracted_get(legacy_key),legacy)
+            finally:store.close()
+
     def test_hosting_vendor_accounts_are_not_automatic_organization_social_facts(self):
         from common.organizer_discovery import page_candidates
         from common.organizer_profile_contract import official_social_label

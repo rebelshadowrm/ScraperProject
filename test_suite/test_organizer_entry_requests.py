@@ -11,6 +11,37 @@ from test_suite.test_organizer_refresh import plan
 
 
 class EntryRequestTests(unittest.TestCase):
+    def test_office_scalar_recipe_wakes_only_existing_office_entry_request(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store=OrganizerStore(Path(directory)/'state.sqlite3')
+            try:
+                source=plan();source['observation_version']=2;source['permission']['public_contacts']=True
+                source['pages'][0]['review_rules']={'contact_url':{'selector':'a.contact','attribute':'href'}}
+                source['pages'][0]['rules'].update(contactEmail={'selector':'.email'},contactPhone={'selector':'.phone'})
+                store.register([source])
+                entries=[dict(entry_key=key,requested_at='2026-10-31T04:00:00Z') for key in ['contacts:role:organization%20contact','contacts:name:official%20staff']]
+                request=dict(organizer_id=source['organizer_id'],source_id=source['source_id'],field_key='profileDetails',requested_at='2026-10-31T04:00:00Z',entry_requests=entries)
+                self.assertEqual(store.request_refresh(source['destination'],source['sport'],request),'queued')
+                self.assertEqual(json.loads(store.db.execute('SELECT entry_requests FROM organizer_refresh_requests').fetchone()[0]),entries[:1])
+                self.assertEqual(request['entry_requests'],entries)
+            finally:store.close()
+
+    def test_office_refresh_requires_both_methods_and_public_contact_permission(self):
+        for allowed in (True,False):
+            with tempfile.TemporaryDirectory() as directory:
+                store=OrganizerStore(Path(directory)/'state.sqlite3')
+                try:
+                    source=plan();source['observation_version']=2;source['permission']['public_contacts']=allowed
+                    source['pages'][0]['review_rules']={'contact_url':{'selector':'a.contact','attribute':'href'}}
+                    source['pages'][0]['rules']['contactEmail']={'selector':'.email'}
+                    source['pages'][0]['rules'].pop('contactPhone',None)
+                    if not allowed:source['pages'][0]['rules']['contactPhone']={'selector':'.phone'}
+                    store.register([source])
+                    request=dict(organizer_id=source['organizer_id'],source_id=source['source_id'],field_key='profileDetails',requested_at='2026-10-31T04:00:00Z',entry_requests=[dict(entry_key='contacts:role:organization%20contact',requested_at='2026-10-31T04:00:00Z')])
+                    self.assertEqual(store.request_refresh(source['destination'],source['sport'],request),'review_missing_recipe')
+                    self.assertEqual(store.diagnostics()['refresh_requests'],0)
+                finally:store.close()
+
     def test_contact_refresh_does_not_wake_a_social_only_source_mapping(self):
         with tempfile.TemporaryDirectory() as directory:
             store=OrganizerStore(Path(directory)/'state.sqlite3')

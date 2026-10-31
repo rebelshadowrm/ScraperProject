@@ -305,6 +305,14 @@ against a different target.
 
 # Disabled Windows Task Scheduler definition
 
+An existing unique unnamed Organization contact can request a fresh check from
+a v2 page recipe that supplies both scalar business email and phone plus a
+supported profile group. This capability applies only to
+`contacts:role:organization%20contact`, requires public-contact permission, and
+does not make scalar recipes capable of updating named staff. The receiver
+validates the mapping and same-page facts, then applies its existing entry
+authority/epochs; failed or incomplete extraction keeps the request pending.
+
 `powershell -NoProfile -File scripts/prepare_organizer_task.ps1 -Inventory <absolute-inventory>`
 exports a disabled on-demand acquisition-only task with no recurring trigger,
 absolute paths, working directory, IgnoreNew and a three-minute outer limit.

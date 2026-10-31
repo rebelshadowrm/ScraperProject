@@ -255,7 +255,14 @@ class OrganizerStore:
         if request['field_key']=='profileDetails' and request.get('entry_requests'):
             kinds={'contacts':'contacts','social_links':'socialLinks','contact_url':'sourceLinks'}
             capabilities={kinds[kind] for page in plan['pages'] for kind in page.get('review_rules',{}) if kind in kinds}
-            entries=[entry for entry in request['entry_requests'] if entry['entry_key'].split(':',1)[0] in capabilities]
+            # The receiver can refresh only an EXISTING unique unnamed Office
+            # from two independently authorized methods on the same group page.
+            # This does not make scalar recipes capable of refreshing staff.
+            office=plan.get('observation_version')==2 and plan['permission'].get('public_contacts') is True and any(
+                {'contactEmail','contactPhone'} <= set(page['rules']) and set(page.get('review_rules',{})) - {'organization_name'}
+                for page in plan['pages'])
+            entries=[entry for entry in request['entry_requests'] if entry['entry_key'].split(':',1)[0] in capabilities
+                     or office and entry['entry_key']=='contacts:role:organization%20contact']
             if not entries:
                 return 'review_missing_recipe'
             # One organization can map About/social and staff pages separately.

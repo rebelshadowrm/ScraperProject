@@ -9,6 +9,17 @@ from test_organizer_refresh import plan
 
 
 class AboutRecipeTests(unittest.TestCase):
+    def test_bounded_mission_section_preserves_source_and_holds_changed_markers(self):
+        configured=plan();page=configured['pages'][0]
+        page['rules']={'description':dict(selector='main',text_between=dict(start='Fixture Organization was built',end='Personal biography continues.'),required_text=['Fixture Organization','fair competition'])}
+        validate_plan(configured)
+        html='<html><main>Founder biography. Fixture Organization was built for fair competition and clear tournament policies. Personal biography continues.</main></html>'
+        self.assertEqual(extract_page(page,html,'section-1')['description']['value'],'Fixture Organization was built for fair competition and clear tournament policies.')
+        for broken in (html.replace('was built','is different'),html.replace('Personal biography continues.',''),html.replace('Founder biography.','Fixture Organization was built again.')):
+            with self.assertRaises(SourceFailure):extract_page(page,broken,'section-1')
+        page['rules']={'city':dict(selector='main',text_between=dict(start='A',end='B'))}
+        with self.assertRaises(ValueError):validate_plan(configured)
+
     def test_public_json_fragment_is_data_only_and_scoped_to_organization_about(self):
         configured=plan()
         page=configured['pages'][0]

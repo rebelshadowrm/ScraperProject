@@ -285,6 +285,14 @@ def extract_page(page, body, recipe):
                     continue
                 raw = raw[len(prefix):]
             value = ' '.join(raw.split())
+            if 'text_between' in rule:
+                start,end=rule['text_between']['start'],rule['text_between']['end']
+                if value.count(start)!=1:
+                    continue
+                value=value[value.index(start):]
+                if value.count(end)!=1:
+                    continue
+                value=value[:value.index(end)].strip()
             if rule.get('text_sentences'):
                 value = ' '.join(re.split(r'(?<=[.!?])\s+', value)[:rule['text_sentences']])
             if value and value not in values:

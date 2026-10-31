@@ -279,6 +279,12 @@ similar name or shared host alone grants no identity or sport mapping. Short
 source-authored metadata and bounded sentence excerpts can use existing scalar
 recipe rules. Keep these private reviewed plans and per-field previews with the
 actual original source-check timestamps.
+For a mission section inside one larger text block, description rules may use
+`text_between:{start:'exact source opening',end:'exact next-section opening'}`.
+The opening remains in the excerpt and the end marker is excluded. Both markers
+must occur once in the selected section; missing/ambiguous markers retain the
+last known value for recipe review. This selects source prose, without generating
+replacement text or copying an unrelated biography.
 Report linked community/event groups separately from supported organization
 accounts. Automatic discovery/extraction excludes exact known hosting-vendor
 accounts, including Wix/Squarespace template links. This does not delete old

@@ -128,6 +128,12 @@ def validate_plan(plan, *, allow_disabled=False):
             if 'text_sentences' in rule and (field != 'description' or rule.get('attribute') is not None
                     or type(rule['text_sentences']) is not int or not 1 <= rule['text_sentences'] <= 3):
                 raise ValueError('Only one to three source description sentences may be selected')
+            if 'text_between' in rule:
+                markers=rule['text_between']
+                if (field!='description' or rule.get('attribute') is not None or not isinstance(markers,dict)
+                        or set(markers)!={'start','end'} or any(not isinstance(v,str) or not 1<=len(v)<=120
+                            or ' '.join(v.split())!=v for v in markers.values()) or markers['start']==markers['end']):
+                    raise ValueError('Description markers need two distinct bounded source literals')
             if 'text_line' in rule and (field not in CONTACT_FIELDS or rule.get('attribute') is not None
                     or type(rule['text_line']) is not int or not 0 <= rule['text_line'] <= 5):
                 raise ValueError('Only a bounded explicit business-contact text line may be selected')

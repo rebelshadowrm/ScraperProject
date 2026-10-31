@@ -259,6 +259,11 @@ proposals into its group, subject to contact permission; organization names stay
 identity-review items. Use separate source plans for different group evidence
 pages. A failed subgroup recipe holds that subgroup while other successful
 subgroups and scalar work continue without clearing omitted values.
+Empty hrefs and fragment-only menu toggles such as `href="#"` are not Contact
+destinations. Select the actual published sport-specific Contact link instead;
+never turn a menu toggle into the current homepage. Profile cache engine 4
+re-extracts older cached groups under this check while preserving receipt/cache
+history. Omission still does not authorize removal of a pre-existing link.
 Proposals and holds persist separately from actionable observations/receipts;
 source failure never erases the last valid proposal. Dry-run previews do not
 persist proposals. `proposals` reads retained evidence without fetching/sending;

@@ -91,6 +91,38 @@ class ProposalTests(unittest.TestCase):
         self.page['review_rules']['contacts']['organization_office_units']=1
         with self.assertRaises(ValueError):validate_review_rules(self.page['review_rules'])
 
+    def test_placeholder_contact_link_and_legacy_cached_homepage_never_become_contact_facts(self):
+        from urllib.parse import urljoin
+        from common.organizer_contract import digest, public_url
+        self.plan['observation_version']=2
+        page=dict(self.page,rules={'description':dict(selector='h1')},review_rules={
+            'contact_url':dict(selector='a.contact',attribute='href')})
+        self.plan['pages']=[page]
+        body=HTML.replace('/help/contact?team=softball','#')
+        def old_link(raw,source,hosts=None):
+            value=urljoin(source,raw)
+            return value,public_url(value,hosts)
+        with patch('common.organizer_proposals._link',old_link):
+            legacy=extract_profile_proposals(self.plan,page,body,self.checked)
+        self.assertEqual(legacy['proposals'][0]['value'],page['url'])
+        legacy_key=digest(dict(engine=3,kind='profile_review',url=page['url'],body_digest=digest(body.replace('\r\n','\n')),
+                               recipe=self.plan['recipe_version'],rules=page['review_rules'],hosts=self.plan['official_hosts'],public_contacts=False))
+        with tempfile.TemporaryDirectory() as directory:
+            store=OrganizerStore(Path(directory)/'state.sqlite3')
+            try:
+                store.register([self.plan]);store.extracted_put(legacy_key,legacy)
+                def request(url,headers,timeout):
+                    return (200,{},b'User-agent: *\nAllow: /') if url.endswith('/robots.txt') else (200,{'content-type':'text/html'},body.encode())
+                fetcher=Fetcher(store,request=request);fetcher.domain_delay=0
+                result=refresh(store,dry_run=False,fetcher=fetcher)
+                self.assertEqual(result['failed'],0)
+                self.assertEqual(result['profile_extractions'],1)
+                self.assertTrue(any(x['kind']=='contact_url' for x in result['proposal_holds']))
+                envelope=json.loads(store.pending()[0]['envelope'])
+                self.assertEqual([x['field_key'] for x in envelope['field_candidates']],['description'])
+                self.assertEqual(store.extracted_get(legacy_key),legacy)
+            finally:store.close()
+
     def test_old_social_extraction_cache_cannot_restore_filtered_vendor_facts(self):
         from common.organizer_contract import digest
         from common.organizer_profile_contract import official_social_label

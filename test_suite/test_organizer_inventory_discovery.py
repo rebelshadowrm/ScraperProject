@@ -11,6 +11,13 @@ from common.organizer_contract import validate_plan
 
 
 class InventoryDiscoveryTests(unittest.TestCase):
+    def test_contact_menu_placeholders_are_not_destinations_or_discovery_pages(self):
+        html='<html><nav><a href="#">Contact</a><a href="">Contact</a><a href="#staff">Staff</a><a href="/office">Contact us</a></nav></html>'
+        facts,links=page_candidates('https://official.example.test/',html)
+        self.assertEqual([x['value'] for x in facts if x['field']=='sourceLinks'],[
+            dict(label='Contact',url='https://official.example.test/office')])
+        self.assertEqual([x['url'] for x in links],['https://official.example.test/office'])
+
     def test_published_gateway_links_are_retained_for_review_without_cross_domain_fetch(self):
         home='https://official.example.test/'
         html='<html><a href="http://events.example.test/">Enter Site</a><a href="https://training.example.test/">Visit our website</a><a href="/about">About</a><a href="file:///local">Enter Site</a></html>'

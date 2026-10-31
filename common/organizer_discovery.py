@@ -76,6 +76,8 @@ def page_candidates(url, body, *, organization_name=None):
     for node in soup.select('a[href]'):
         raw = node.get('href', '').strip()
         label = ' '.join(node.get_text(' ', strip=True).split())
+        if not raw or raw.startswith('#'):
+            continue  # Menu toggles/in-page anchors do not establish a destination.
         if raw.startswith(('mailto:', 'tel:')):
             business_context = bool(re.search(r'contact|staff|leadership', url, re.I) or node.find_parent(['footer', 'address'])
                                     or node.find_parent(class_=re.compile(r'contact', re.I)))

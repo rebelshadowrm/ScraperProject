@@ -122,6 +122,8 @@ def _single(root, spec):
 
 
 def _link(raw, source, hosts=None):
+    if not raw.strip() or raw.startswith('#'):
+        raise ValueError('A menu placeholder is not an explicit link destination')
     value = urljoin(source, raw)
     parsed = public_url(value, hosts)
     # Bare social homepages/sharing widgets do not identify an official account.

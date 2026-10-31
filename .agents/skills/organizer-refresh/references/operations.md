@@ -239,6 +239,13 @@ source-authored metadata and bounded sentence excerpts can use existing scalar
 recipe rules. Keep these private reviewed plans and per-field previews with the
 actual original source-check timestamps.
 
+Conditional GET remains preferred. A conditional500/502/504 response without
+Retry-After permits one full GET of the same validated page, within the same
+domain pacing, byte/request/time budgets and access rules. Both reads are counted;
+conditional_retries records this fallback. Denials, challenges,429/503 and any
+server Retry-After are not bypassed. A failed fallback retains the last good cache
+and values; only a genuine200/304 check supplies a new observation timestamp.
+
 Default successful-check eligibility is annual, independent of per-field
 automation authority. `--force-check` performs a bounded manual/pre-season check
 even when the selected source is not due; it does not bypass access rules or

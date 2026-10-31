@@ -162,6 +162,42 @@ class OrganizerTests(unittest.TestCase):
         self.assertIn('If-None-Match', self.requested[-1][1])
         self.assertEqual(self.store.diagnostics()['organizers'], 2)
 
+    def test_conditional_server_error_retries_one_unconditional_read_without_erasing_cache(self):
+        url=self.p['pages'][0]['url'];self.store.cache_put(url,HTML.decode(),etag='W/"broken-validator"')
+        calls=[]
+        def request(target,headers,timeout):
+            if target.endswith('/robots.txt'):return 200,{},b'User-agent: *\nAllow: /'
+            calls.append(headers)
+            if headers.get('If-None-Match'):return 502,{},b'Upstream validator error'
+            return 200,{'content-type':'text/html','etag':'W/"broken-validator"'},HTML
+        fetcher=Fetcher(self.store,request=request);fetcher.domain_delay=0
+        fetcher.page(url,{url})
+        self.assertEqual(len(calls),2)
+        self.assertIn('If-None-Match',calls[0]);self.assertNotIn('If-None-Match',calls[1])
+        self.assertEqual(fetcher.metrics['requests'],3)
+        self.assertEqual(fetcher.metrics['conditional_retries'],1)
+        self.assertEqual(self.store.cache_get(url)['body'],HTML.decode())
+
+    def test_conditional_failure_never_retries_access_denial_or_retry_after(self):
+        url=self.p['pages'][0]['url'];self.store.cache_put(url,HTML.decode(),etag='"known"')
+        for status,headers in [(403,{}),(429,{}),(502,{'retry-after':'600'})]:
+            fetcher=self.fetcher(status=status,headers=headers)
+            with self.assertRaises(SourceFailure):fetcher.page(url,{url})
+            self.assertEqual(fetcher.metrics['requests'],2)
+            self.assertEqual(self.store.cache_get(url)['body'],HTML.decode())
+            if headers.get('retry-after'):
+                self.assertGreaterEqual(fetcher.cooldown['official.example.test'],time.time()+599)
+
+    def test_failed_unconditional_fallback_preserves_body_and_successful_check_time(self):
+        url=self.p['pages'][0]['url'];self.store.cache_put(url,HTML.decode(),etag='"known"')
+        checked=self.store.cache_get(url)['checked_at']
+        fetcher=self.fetcher(status=502)
+        with self.assertRaises(SourceFailure):fetcher.page(url,{url})
+        self.assertEqual(fetcher.metrics['requests'],3)
+        self.assertEqual(fetcher.metrics['conditional_retries'],1)
+        self.assertEqual(self.store.cache_get(url)['body'],HTML.decode())
+        self.assertEqual(self.store.cache_get(url)['checked_at'],checked)
+
     def test_extraction_cache_invalidates_on_recipe_rules_and_content(self):
         self.assertEqual(refresh(self.store, fetcher=self.fetcher())['extractions'], 1)
         self.assertEqual(refresh(self.store, fetcher=self.fetcher())['extraction_cache_hits'], 1)

@@ -127,7 +127,7 @@ class Fetcher:
             self.metrics['bytes'] += len(body)
         if len(body) > byte_limit or self.metrics['bytes'] > self.byte_budget:
             raise SourceFailure('Source byte budget exhausted')
-        if status in (429, 503):
+        if status in (429, 503) or status>=500 and response_headers.get('retry-after'):
             delay = max(60, retry_after(response_headers.get('retry-after')))
             self.cooldown[host] = time.time() + delay
             raise SourceFailure('Source throttled: ' + str(status), delay)
@@ -165,6 +165,7 @@ class Fetcher:
             self.metrics['cache_hits'] += 1
             return self.checked[url]
         original = url
+        conditional_retry=False
         for _ in range(3):
             if url not in allowed_urls:
                 if not redirect_hosts:
@@ -180,6 +181,15 @@ class Fetcher:
                     headers['If-Modified-Since'] = cached['modified']
             self.metrics['pages'] += 1
             status, response_headers, data = self.read(url, headers, byte_limit=byte_limit)
+            if (headers and status in (500,502,504) and not conditional_retry
+                    and not response_headers.get('retry-after')):
+                # Some otherwise ordinary sites fail only conditional requests.
+                # One actual full read uses the same URL, access checks, domain
+                # pacing and budgets. Never retry a denial or Retry-After here.
+                conditional_retry=True
+                self.metrics['conditional_retries']=self.metrics.get('conditional_retries',0)+1
+                self.metrics['pages']+=1
+                status,response_headers,data=self.read(url,{},byte_limit=byte_limit)
             if status in (301, 302, 303, 307, 308):
                 url = urljoin(url, response_headers.get('location', ''))
                 public_url(url)

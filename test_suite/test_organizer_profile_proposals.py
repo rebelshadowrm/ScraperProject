@@ -25,6 +25,20 @@ HTML = '''<html><h1>Fixture Association</h1><main>
 
 
 class ProposalTests(unittest.TestCase):
+    def test_unique_office_unit_uses_existing_office_identity_without_renaming_staff(self):
+        self.page['review_rules']['contacts']['organization_office_units']=True
+        del self.page['review_rules']['contacts']['fields']['email']
+        office='<article><b class="name">Regional State Office</b><i>Fastpitch Office</i><a class="phone" href="tel:5555550200">Call</a></article>'
+        html=HTML.replace('</section>',office+'</section>',1)
+        result=self.extract(html)
+        contacts=next(p['value'] for p in result['proposals'] if p['kind']=='contacts')
+        self.assertTrue(any(c.get('name')=='Pat Smith' and c['role']=='Office coordinator' for c in contacts))
+        self.assertTrue(any('name' not in c and c['role']=='Organization contact' and c['phone']=='5555550200' for c in contacts))
+        self.assertIn('Regional State Office',str(result['proposals']))
+        self.assertTrue(any(h['kind']=='contacts' for h in self.extract()['holds']))
+        self.page['review_rules']['contacts']['organization_office_units']=1
+        with self.assertRaises(ValueError):validate_review_rules(self.page['review_rules'])
+
     def test_old_social_extraction_cache_cannot_restore_filtered_vendor_facts(self):
         from common.organizer_contract import digest
         from common.organizer_profile_contract import official_social_label

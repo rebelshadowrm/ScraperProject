@@ -10,7 +10,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 from bs4 import BeautifulSoup
 from common.organizer_contract import GATED_SOURCE_DOMAINS, digest, public_url, utcnow, validate_value
 from common.organizer_inventory import meaningful_about
-from common.organizer_profile_contract import source_social_label
+from common.organizer_profile_contract import source_social_label, office_unit_contact
 from common.organizer_source import SourceFailure
 
 
@@ -146,6 +146,13 @@ def page_candidates(url, body, *, organization_name=None):
                               review_rule=dict(selector=selector,purpose='organization_business_contacts',fields={
                                   'name':dict(selector='.name'),'role':dict(selector='.description'),
                                   'phone':dict(selector=phone_selector,attribute='href',strip_prefix='tel:')})))
+        cards=[fact for fact in facts if fact['field']=='contacts']
+        offices=[fact for fact in cards if office_unit_contact(fact['value'])]
+        if len(offices)==1:
+            for fact in cards:fact['review_rule']['organization_office_units']=True
+            office=offices[0]['value']
+            offices[0]['value']={key:value for key,value in office.items() if key!='name'}
+            offices[0]['value']['role']='Organization contact'
     # Other staff templates need separately reviewed bounded card recipes.
     # Bare mailto links never assert a named person or director.
     unique = {digest((fact['field'],fact['value'])):fact for fact in facts}

@@ -8,7 +8,7 @@ from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
 from common.organizer_contract import digest, public_url, timestamp, validate_plan, validate_value
-from common.organizer_profile_contract import source_social_label
+from common.organizer_profile_contract import source_social_label, office_unit_contact
 from common.organizer_source import source_html
 
 KINDS = {'organization_name', 'contact_url', 'social_links', 'contacts'}
@@ -24,12 +24,14 @@ def validate_review_rules(rules):
             if rule.get('attribute') != 'href':
                 raise ValueError('Review links require actual href evidence')
         if kind == 'contacts':
-            allowed |= {'purpose', 'fields'}
+            allowed |= {'purpose', 'fields', 'organization_office_units'}
             if rule.get('purpose') != 'organization_business_contacts':
                 raise ValueError('Only explicit public organization business-contact recipes are supported')
             fields = rule.get('fields')
             if not isinstance(fields, dict) or not fields or not set(fields) <= {'name', 'role', 'email', 'phone'}:
                 raise ValueError('Unsupported business-contact card fields')
+            if 'organization_office_units' in rule and (rule['organization_office_units'] is not True or not {'name','role'} <= fields.keys()):
+                raise ValueError('Office identity needs explicit source unit name and role')
             for field, spec in fields.items():
                 if not isinstance(spec, dict) or not set(spec) <= {'selector', 'attribute', 'strip_prefix', 'strip_suffix', 'direct_text', 'text_line'}:
                     raise ValueError('Invalid contact field recipe')
@@ -156,6 +158,15 @@ def extract_profile_proposals(plan, page, body, observed_at):
                     if not any(entry.get(field) for field in ('name', 'email', 'phone')):
                         raise ValueError('Contact requires an explicitly listed fact')
                     contacts[digest(entry)] = entry
+                if rule.get('organization_office_units'):
+                    offices=[entry for entry in contacts.values() if office_unit_contact(entry)]
+                    if len(offices)!=1:
+                        raise ValueError('Unique source office identity requires review')
+                    office=offices[0]
+                    del contacts[digest(office)]
+                    office={field:value for field,value in office.items() if field!='name'}
+                    office['role']='Organization contact'
+                    contacts[digest(office)]=office
                 value = sorted(contacts.values(), key=digest)
             context = ' '.join(item['value'] for item in evidence).casefold()
             if any(term.casefold() not in context for term in rule.get('required_text', [])):

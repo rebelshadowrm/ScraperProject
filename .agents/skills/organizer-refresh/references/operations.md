@@ -218,6 +218,12 @@ an explicitly labelled name; the exact suffix is required, never inferred.
 Explicit business-contact text separated by BR/newlines may use `text_line:0`
 through `text_line:5`. Contact scalar rules support the same bounded line index;
 methods still pass email/phone validation, and missing lines never clear values.
+For one explicitly labeled office unit, a reviewed contact rule may set
+`organization_office_units:true`. Both its unit name and role must end in Office;
+exact source labels stay in evidence while the wire entry uses the existing
+unnamed `Organization contact` identity. Named staff remain independent. Missing
+or multiple office units require review. This preserves existing office controls
+instead of introducing a staff identity from a department label.
 For a published public JSON assignment, a page may declare `json_html` with an
 exact `assignment` identifier and a `path` of at most twelve object keys/array
 indexes. The reader parses JSON data only, rejects changed paths/trailing code,

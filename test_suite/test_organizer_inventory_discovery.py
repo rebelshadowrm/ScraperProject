@@ -72,7 +72,8 @@ class InventoryDiscoveryTests(unittest.TestCase):
         html='<html><li class="swiper-slide"><span class="description">Fastpitch Office</span><span class="name">State Office</span><a href="tel:5555550100">Office</a></li><li class="swiper-slide"><span class="description">Office Manager</span><span class="name">Pat Example</span><a href="tel:5555550100;Option1">Option 1</a></li></html>'
         facts,_=page_candidates(url,html)
         cards=[fact for fact in facts if fact['field']=='contacts']
-        self.assertEqual([fact['value']['name'] for fact in cards],['State Office'])
+        self.assertEqual([fact['value']['role'] for fact in cards],['Organization contact'])
+        self.assertNotIn('name',cards[0]['value'])
         self.assertTrue(any(fact['value']=='5555550100;Option1' for fact in facts if fact['field']=='contactPhone'))
         configured=plan();configured['official_hosts']=['state.usssa.com'];configured['pages'][0].update(url=url,rules={},review_rules={'contacts':cards[0]['review_rule']})
         result=extract_profile_proposals(configured,configured['pages'][0],html,'2026-10-31T00:00:00Z')

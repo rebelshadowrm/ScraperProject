@@ -36,6 +36,11 @@ def source_social_label(value):
     return label if label and not hosting_vendor_social(value) else None
 
 
+def office_unit_contact(value):
+    """A source-labeled office unit, not a person's office-related job title."""
+    return all(re.search(r'\boffice$', value.get(field, ''), re.I) for field in ('name', 'role'))
+
+
 def normalize_profile_group(value):
     if not isinstance(value, dict) or not value or not set(value) <= {'contacts', 'socialLinks', 'sourceLinks'}:
         raise ValueError('Unsupported profileDetails group')

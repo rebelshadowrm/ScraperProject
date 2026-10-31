@@ -64,6 +64,20 @@ class InventoryDiscoveryTests(unittest.TestCase):
         self.assertEqual(contacts,[dict(name='Pat Example',role='State Director',phone='5555550100',sourceUrl='https://lafastpitch.usssa.com/contact-us/')])
         other,_=page_candidates('https://unrelated.example.test/contact-us/',html)
         self.assertFalse(any(fact['field']=='contacts' for fact in other))
+
+    def test_phone_menu_routing_does_not_hold_an_independent_office_card(self):
+        from common.organizer_proposals import extract_profile_proposals
+        from test_organizer_refresh import plan
+        url='https://state.usssa.com/contact-us/'
+        html='<html><li class="swiper-slide"><span class="description">Fastpitch Office</span><span class="name">State Office</span><a href="tel:5555550100">Office</a></li><li class="swiper-slide"><span class="description">Office Manager</span><span class="name">Pat Example</span><a href="tel:5555550100;Option1">Option 1</a></li></html>'
+        facts,_=page_candidates(url,html)
+        cards=[fact for fact in facts if fact['field']=='contacts']
+        self.assertEqual([fact['value']['name'] for fact in cards],['State Office'])
+        self.assertTrue(any(fact['value']=='5555550100;Option1' for fact in facts if fact['field']=='contactPhone'))
+        configured=plan();configured['official_hosts']=['state.usssa.com'];configured['pages'][0].update(url=url,rules={},review_rules={'contacts':cards[0]['review_rule']})
+        result=extract_profile_proposals(configured,configured['pages'][0],html,'2026-10-31T00:00:00Z')
+        self.assertEqual(result['holds'],[])
+        self.assertEqual(result['proposals'][0]['value'][0]['phone'],'5555550100')
     def snapshot(self):
         row = dict(id='00000000-0000-4000-8000-000000000001', name='Real operator', sport='softball',
                    canonical_website_url='https://official.example.test/', description='', primary_region='IL',

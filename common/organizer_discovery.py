@@ -8,7 +8,7 @@ import re
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from bs4 import BeautifulSoup
-from common.organizer_contract import GATED_SOURCE_DOMAINS, digest, public_url, utcnow
+from common.organizer_contract import GATED_SOURCE_DOMAINS, digest, public_url, utcnow, validate_value
 from common.organizer_inventory import meaningful_about
 from common.organizer_profile_contract import source_social_label
 from common.organizer_source import SourceFailure
@@ -126,23 +126,26 @@ def page_candidates(url, body, *, organization_name=None):
                               kind='official_state_program_intro',evidence=text,recipe_id='usssa-state-intro-1'))
             break
     if host.endswith('.usssa.com') and re.search(r'/contact',url,re.I):
-        selector = 'li.swiper-slide:has(a[href^="tel:"])'
+        phone_selector = 'a[href^="tel:"]:not([href*=";"])'
+        selector = 'li.swiper-slide:has('+phone_selector+')'
         for card in soup.select(selector)[:20]:
             name_node,role_node = card.select_one('.name'),card.select_one('.description')
-            phone_node=card.select_one('a[href^="tel:"]')
+            phone_node=card.select_one(phone_selector)
             if not name_node or not role_node or not phone_node:
                 continue
             name=' '.join(name_node.get_text(' ',strip=True).split())
             role=' '.join(role_node.get_text(' ',strip=True).split())
             phone=phone_node['href'][4:].strip()
-            if not name or not role or len(re.sub(r'\D','',phone))<7:
+            if not name or not role:
                 continue
+            try:validate_value('contactPhone',phone)
+            except ValueError:continue
             entry=dict(name=name,role=role,phone=phone,sourceUrl=url)
             facts.append(dict(field='contacts',value=entry,source_url=url,selector=css_path(card),
                               evidence=' | '.join((role,name,phone)),kind='explicit_official_staff_card',recipe_id='usssa-state-staff-1',
                               review_rule=dict(selector=selector,purpose='organization_business_contacts',fields={
                                   'name':dict(selector='.name'),'role':dict(selector='.description'),
-                                  'phone':dict(selector='a[href^="tel:"]',attribute='href',strip_prefix='tel:')})))
+                                  'phone':dict(selector=phone_selector,attribute='href',strip_prefix='tel:')})))
     # Other staff templates need separately reviewed bounded card recipes.
     # Bare mailto links never assert a named person or director.
     unique = {digest((fact['field'],fact['value'])):fact for fact in facts}

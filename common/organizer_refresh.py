@@ -44,7 +44,7 @@ def refresh(store, *, limit=10, sport=None, source=None, organizer=None, dry_run
     started = time.monotonic()
     report = dict(dry_run=dry_run, checked=0, changed=0, failed=0, deferred=0, deliveries=0, extractions=0, extraction_cache_hits=0,
                   profile_extractions=0, profile_extraction_cache_hits=0, protected_fields=0,
-                  review_fields=0, preview=[], errors=[], profile_proposals=[], proposal_holds=[])
+                  review_fields=0, profile_proposal_reviews=0, preview=[], errors=[], profile_proposals=[], proposal_holds=[])
     # Lease outlives the strictly bounded run plus worst-case final socket read.
     with store.lease(seconds=seconds + 30):
         fetcher = fetcher or Fetcher(store, request_budget=request_budget, byte_budget=byte_budget, seconds=seconds)
@@ -83,12 +83,18 @@ def refresh(store, *, limit=10, sport=None, source=None, organizer=None, dry_run
                         report['proposal_holds'].extend(dict(identity=key(plan), **item) for item in reviewed['holds'])
                         if not dry_run:
                             store.retain_proposals(plan, reviewed['proposals'], reviewed['holds'])
+                        transported=set()
                         if plan.get('observation_version', 1) == 2 and plan['recipe_status'] == 'verified':
                             from common.organizer_profile_contract import group_from_proposals
                             group = group_from_proposals(reviewed['proposals'], plan['permission'].get('public_contacts') is True)
                             if group:
                                 facts['profileDetails'] = dict(value=group, source_url=url, recipe=plan['recipe_version'],
                                     digest=digest(group), evidence='Deterministic source-backed group; individual evidence retained in review proposals')
+                                transported={kind for kind,field in [('contacts','contacts'),('social_links','socialLinks'),('contact_url','sourceLinks')] if field in group}
+                        # Retained proposal evidence is not itself pending review
+                        # once a verified v2 recipe emits that permitted subgroup.
+                        # Identity, v1/unverified and restricted contacts stay held.
+                        report['profile_proposal_reviews']+=sum(item['kind'] not in transported for item in reviewed['proposals'])
                     cache_key = digest(dict(engine=1, url=url, body_digest=digest(body.replace('\r\n', '\n')),
                                             recipe=plan['recipe_version'], rules=page['rules']))
                     observed = store.extracted_get(cache_key)

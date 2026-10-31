@@ -63,7 +63,7 @@ def main(argv=None):
         if args.command != 'proposals':
             hidden += ('proposals',)
         print(json.dumps({k: v for k, v in result.items() if k not in hidden}))
-        return 1 if any(result.get(field) for field in ('failed', 'disabled', 'deferred', 'review_fields', 'policy_held', 'proposal_holds', 'profile_proposals', 'review_unknown_plan', 'review_missing_recipe')) else 0
+        return 1 if any(result.get(field) for field in ('failed', 'disabled', 'deferred', 'review_fields', 'policy_held', 'proposal_holds', 'profile_proposal_reviews', 'review_unknown_plan', 'review_missing_recipe')) else 0
     finally:
         store.close()
 

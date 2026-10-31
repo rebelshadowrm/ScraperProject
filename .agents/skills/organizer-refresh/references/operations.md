@@ -125,6 +125,13 @@ or contact_url recipe. A links-only About mapping cannot acknowledge a named
 contact refresh. Mixed requests retain only locally supported entry kinds; the
 other mappings/receiver markers remain independent. Unsupported mappings are
 reported with review_missing_recipe rather than fetched or falsely acknowledged.
+An existing unique unnamed Organization contact can request a fresh check from
+a v2 page recipe that supplies both scalar business email and phone plus a
+supported profile group. This capability applies only to
+`contacts:role:organization%20contact`, requires public-contact permission, and
+does not make scalar recipes capable of updating named staff. The receiver
+validates the mapping and same-page facts, then applies its existing entry
+authority/epochs; failed or incomplete extraction keeps the request pending.
 Legacy whole-field requests without entry keys keep their existing behavior. A pending
 request forces a new observation after a successful source check even if content
 is unchanged. The receiver clears only fresh eligible applied/unchanged markers
@@ -206,6 +213,11 @@ Proposals and holds persist separately from actionable observations/receipts;
 source failure never erases the last valid proposal. Dry-run previews do not
 persist proposals. `proposals` reads retained evidence without fetching/sending;
 use sport/source/organizer filters and the bounded limit, and inspect has_more.
+Refresh/backfill reports retain all `profile_proposals` as evidence. Only
+`profile_proposal_reviews` counts proposals still outside accepted v2 transport
+(identity review, v1/unverified recipes or restricted contacts). Successfully
+emitted verified v2 contact/link proposals do not cause a failing CLI exit.
+Actual holds, failed/deferred checks and unresolved authority still exit nonzero.
 
 Use the project virtual environment. Keep inventory and configuration under
 ignored Delivery. Default refresh bounds are ten organizers, twelve requests,
@@ -304,14 +316,6 @@ the same state and receiver; do not reset sequences or reuse a received ledger
 against a different target.
 
 # Disabled Windows Task Scheduler definition
-
-An existing unique unnamed Organization contact can request a fresh check from
-a v2 page recipe that supplies both scalar business email and phone plus a
-supported profile group. This capability applies only to
-`contacts:role:organization%20contact`, requires public-contact permission, and
-does not make scalar recipes capable of updating named staff. The receiver
-validates the mapping and same-page facts, then applies its existing entry
-authority/epochs; failed or incomplete extraction keeps the request pending.
 
 `powershell -NoProfile -File scripts/prepare_organizer_task.ps1 -Inventory <absolute-inventory>`
 exports a disabled on-demand acquisition-only task with no recurring trigger,

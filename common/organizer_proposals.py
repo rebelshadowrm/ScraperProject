@@ -1,8 +1,8 @@
-"""Deterministic, review-only profile facts outside the agreed scalar transport.
+"""Deterministic organizer profile proposals with source evidence.
 
 No network, source discovery crawl, authority changes or receiver envelope here.
 Contact rules must explicitly target public organization business-contact cards.
-Array order has no meaning: a future transport uses a documented field group.
+Array order has no meaning; the receiver owns field and entry authority.
 """
 from urllib.parse import urljoin
 
@@ -12,6 +12,44 @@ from common.organizer_profile_contract import source_social_label, office_unit_c
 from common.organizer_source import source_html
 
 KINDS = {'organization_name', 'contact_url', 'social_links', 'contacts'}
+
+
+def _contact_field_sets(rule):
+    if ('fields' in rule) == ('field_sets' in rule):
+        raise ValueError('Use one contact field map or explicit flat-section field sets')
+    field_sets = [rule['fields']] if 'fields' in rule else rule['field_sets']
+    if not isinstance(field_sets, list) or not 1 <= len(field_sets) <= 20:
+        raise ValueError('Business-contact field sets must be bounded')
+    for fields in field_sets:
+        if not isinstance(fields, dict) or not fields or not set(fields) <= {'name', 'role', 'email', 'phone'}:
+            raise ValueError('Unsupported business-contact card fields')
+        for field, spec in fields.items():
+            if not isinstance(spec, dict) or not set(spec) <= {'selector', 'attribute', 'strip_prefix', 'strip_suffix', 'direct_text', 'text_line', 'split_text'}:
+                raise ValueError('Invalid contact field recipe')
+            if not isinstance(spec.get('selector'), str) or not 1 <= len(spec['selector']) <= 300:
+                raise ValueError('Contact fields need bounded selectors within each card')
+            if spec.get('attribute') not in (None, 'href'):
+                raise ValueError('Unsupported business-contact attribute')
+            if spec.get('strip_prefix') not in (None, 'mailto:', 'tel:') and not (
+                    field == 'phone' and spec.get('strip_prefix') == 'Phone:' and not spec.get('attribute')):
+                raise ValueError('Unsupported business-contact prefix')
+            if 'direct_text' in spec and (type(spec['direct_text']) is not bool or field not in ('name','role') or spec.get('attribute')):
+                raise ValueError('Direct text is only supported for explicit contact names/roles')
+            if 'strip_suffix' in spec and (field != 'name' or spec['strip_suffix'] != ':' or spec.get('attribute')):
+                raise ValueError('Only an explicit contact-name colon suffix is supported')
+            if 'text_line' in spec and (type(spec['text_line']) is not int or not 0<=spec['text_line']<=5 or spec.get('attribute') or spec.get('direct_text')):
+                raise ValueError('Contact text lines need a bounded explicit text selector')
+            if 'split_text' in spec:
+                split = spec['split_text']
+                if (field not in ('name', 'role') or spec.get('attribute') or not isinstance(split, dict)
+                        or set(split) != {'separator', 'index'} or not isinstance(split['separator'], str)
+                        or not 1 <= len(split['separator']) <= 20 or not split['separator'].strip()
+                        or any(ord(char) < 32 for char in split['separator'])
+                        or type(split['index']) is not int or split['index'] not in (0, 1)):
+                    raise ValueError('Only explicit name/role text may use one bounded literal separator')
+    return field_sets
+
+
 def validate_review_rules(rules):
     if not isinstance(rules, dict) or not set(rules) <= KINDS:
         raise ValueError('Unsupported profile review kind')
@@ -24,30 +62,12 @@ def validate_review_rules(rules):
             if rule.get('attribute') != 'href':
                 raise ValueError('Review links require actual href evidence')
         if kind == 'contacts':
-            allowed |= {'purpose', 'fields', 'organization_office_units'}
+            allowed |= {'purpose', 'fields', 'field_sets', 'organization_office_units'}
             if rule.get('purpose') != 'organization_business_contacts':
                 raise ValueError('Only explicit public organization business-contact recipes are supported')
-            fields = rule.get('fields')
-            if not isinstance(fields, dict) or not fields or not set(fields) <= {'name', 'role', 'email', 'phone'}:
-                raise ValueError('Unsupported business-contact card fields')
-            if 'organization_office_units' in rule and (rule['organization_office_units'] is not True or not {'name','role'} <= fields.keys()):
+            field_sets = _contact_field_sets(rule)
+            if 'organization_office_units' in rule and (rule['organization_office_units'] is not True or any(not {'name','role'} <= fields.keys() for fields in field_sets)):
                 raise ValueError('Office identity needs explicit source unit name and role')
-            for field, spec in fields.items():
-                if not isinstance(spec, dict) or not set(spec) <= {'selector', 'attribute', 'strip_prefix', 'strip_suffix', 'direct_text', 'text_line'}:
-                    raise ValueError('Invalid contact field recipe')
-                if not isinstance(spec.get('selector'), str) or not 1 <= len(spec['selector']) <= 300:
-                    raise ValueError('Contact fields need bounded selectors within each card')
-                if spec.get('attribute') not in (None, 'href'):
-                    raise ValueError('Unsupported business-contact attribute')
-                if spec.get('strip_prefix') not in (None, 'mailto:', 'tel:') and not (
-                        field == 'phone' and spec.get('strip_prefix') == 'Phone:' and not spec.get('attribute')):
-                    raise ValueError('Unsupported business-contact prefix')
-                if 'direct_text' in spec and (type(spec['direct_text']) is not bool or field not in ('name','role') or spec.get('attribute')):
-                    raise ValueError('Direct text is only supported for explicit contact names/roles')
-                if 'strip_suffix' in spec and (field != 'name' or spec['strip_suffix'] != ':' or spec.get('attribute')):
-                    raise ValueError('Only an explicit contact-name colon suffix is supported')
-                if 'text_line' in spec and (type(spec['text_line']) is not int or not 0<=spec['text_line']<=5 or spec.get('attribute') or spec.get('direct_text')):
-                    raise ValueError('Contact text lines need a bounded explicit text selector')
         terms = rule.get('required_text', [])
         if not isinstance(terms, list) or len(terms) > 8 or any(not isinstance(term, str) or not term.strip() or len(term) > 120 for term in terms):
             raise ValueError('Review context must use bounded literal terms')
@@ -66,6 +86,11 @@ def _text(node, spec):
     if prefix:
         raw = raw[len(prefix):]
     result = ' '.join(raw.split())
+    if 'split_text' in spec:
+        split = spec['split_text']
+        if result.count(split['separator']) != 1:
+            raise ValueError('Missing or ambiguous source name/role separator')
+        result = result.split(split['separator'])[split['index']].strip()
     suffix = spec.get('strip_suffix')
     if suffix:
         if not result.endswith(suffix):
@@ -142,12 +167,13 @@ def extract_profile_proposals(plan, page, body, observed_at):
                     raise ValueError('No bounded recognized account links')
             else:
                 cards = soup.select(rule['selector'])
-                if not cards or len(cards) > 20:
+                field_sets = _contact_field_sets(rule)
+                if not cards or len(cards) * len(field_sets) > 20:
                     raise ValueError('Missing or unbounded business-contact cards')
                 contacts = {}
-                for card in cards:
+                for card, fields in ((card, fields) for card in cards for fields in field_sets):
                     entry = dict(role='General business contact', sourceUrl=page['url'])
-                    for field, spec in rule['fields'].items():
+                    for field, spec in fields.items():
                         raw = _single(card, spec)
                         if field in ('email', 'phone'):
                             raw = validate_value('contactEmail' if field == 'email' else 'contactPhone', raw)

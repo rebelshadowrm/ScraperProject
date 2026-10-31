@@ -218,6 +218,16 @@ an explicitly labelled name; the exact suffix is required, never inferred.
 Explicit business-contact text separated by BR/newlines may use `text_line:0`
 through `text_line:5`. Contact scalar rules support the same bounded line index;
 methods still pass email/phone validation, and missing lines never clear values.
+For a printed combined name/role heading, name and role selectors may use
+`split_text:{separator:' - ',index:0}` and index1 respectively. The source must
+contain that exact separator once; missing, repeated or empty parts hold the
+contact subgroup. Email/phone fields cannot use this transformation.
+Flat staff sections may declare `field_sets:[{name:...,role:...,email:...},...]`
+instead of `fields`. Each map explicitly pairs published selectors within the
+same selected section. At most twenty contacts across selected sections/maps
+are processed. Retain sport/role context; a shared staff page does not authorize
+Baseball-specific staff on a Softball profile. This changes source recipes only,
+not receiver entry identities, authority or publication permissions.
 For one explicitly labeled office unit, a reviewed contact rule may set
 `organization_office_units:true`. Both its unit name and role must end in Office;
 exact source labels stay in evidence while the wire entry uses the existing

@@ -25,6 +25,58 @@ HTML = '''<html><h1>Fixture Association</h1><main>
 
 
 class ProposalTests(unittest.TestCase):
+    def test_flat_staff_field_sets_keep_each_name_role_and_method_together(self):
+        fields = lambda prefix: dict(name=dict(selector='#'+prefix+'-name'), role=dict(selector='#'+prefix+'-role'),
+                                     email=dict(selector='#'+prefix+'-email', attribute='href', strip_prefix='mailto:'))
+        self.page['review_rules']['contacts'] = dict(selector='#business-team', purpose='organization_business_contacts',
+                                                    field_sets=[fields('pat'), fields('jamie')])
+        team = '<section id="business-team"><h2 id="pat-name">Pat Smith</h2><h3 id="pat-role">Owner</h3><a id="pat-email" href="mailto:pat@example.test">Email Pat</a><h2 id="jamie-name">Jamie Jones</h2><h3 id="jamie-role">Fastpitch Director</h3><a id="jamie-email" href="mailto:jamie@example.test">Email Jamie</a></section>'
+        result = self.extract(HTML.replace('</main>', team+'</main>'))
+        contacts = next(p['value'] for p in result['proposals'] if p['kind']=='contacts')
+        self.assertEqual({c['name']:(c['role'],c['email']) for c in contacts},
+                         {'Pat Smith':('Owner','pat@example.test'), 'Jamie Jones':('Fastpitch Director','jamie@example.test')})
+        self.assertNotIn('Minor Player', str(contacts))
+        shared = team.replace('</section>', '<h2 id="casey-name">Casey Lee</h2><h3 id="casey-role">Baseball Director</h3><a id="casey-email" href="mailto:casey@example.test">Email Casey</a></section>')
+        baseball = copy.deepcopy(self.plan)
+        baseball.update(sport='baseball',destination='baseball_connected')
+        baseball_page = copy.deepcopy(self.page)
+        baseball_page['sport_scope'] = ['baseball']
+        baseball_page['review_rules']['contacts']['field_sets'] = [fields('pat'),fields('casey')]
+        baseball['pages'] = [baseball_page]
+        other = extract_profile_proposals(baseball,baseball_page,HTML.replace('</main>',shared+'</main>'),self.checked)
+        self.assertEqual({c['name'] for p in other['proposals'] if p['kind']=='contacts' for c in p['value']},{'Pat Smith','Casey Lee'})
+        self.assertEqual({c['name'] for p in self.extract(HTML.replace('</main>',shared+'</main>'))['proposals'] if p['kind']=='contacts' for c in p['value']},{'Pat Smith','Jamie Jones'})
+        broken = self.extract(HTML.replace('</main>', team.replace('id="jamie-role"','id="changed-role"')+'</main>'))
+        self.assertFalse(any(p['kind']=='contacts' for p in broken['proposals']))
+        self.assertTrue(any(p['kind']=='contact_url' for p in broken['proposals']))
+        self.assertEqual(next(h for h in broken['holds'] if h['kind']=='contacts')['action'], 'retain_last_known_no_empty_proposal')
+        for field_sets in ([], [fields('pat')]*21, {'name':dict(selector='h2')}):
+            self.page['review_rules']['contacts']['field_sets'] = field_sets
+            with self.assertRaises(ValueError): validate_review_rules(self.page['review_rules'])
+        self.page['review_rules']['contacts']['field_sets'] = [fields('pat')]
+        self.page['review_rules']['contacts']['fields'] = fields('pat')
+        with self.assertRaises(ValueError): validate_review_rules(self.page['review_rules'])
+        del self.page['review_rules']['contacts']['fields']
+        self.page['review_rules']['contacts'].update(selector='.flat-team',field_sets=[fields('pat'),fields('jamie')])
+        bounded = self.extract(HTML.replace('</main>', ('<div class="flat-team"></div>'*11)+'</main>'))
+        self.assertIn('unbounded',next(h['reason'] for h in bounded['holds'] if h['kind']=='contacts'))
+
+    def test_combined_staff_heading_splits_only_explicit_name_and_role(self):
+        heading = dict(selector='h4', split_text=dict(separator=' - ', index=0))
+        self.page['review_rules']['contacts'] = dict(selector='.combined-business', purpose='organization_business_contacts', fields={
+            'name':heading, 'role':dict(selector='h4',split_text=dict(separator=' - ',index=1)),
+            'email':dict(selector='a',attribute='href',strip_prefix='mailto:')})
+        card = '<article class="combined-business"><h4>Jamie Jones - State UIC</h4><a href="mailto:jamie@example.test">Email</a></article>'
+        result = self.extract(HTML.replace('</main>', card+'</main>'))
+        contact = next(p['value'][0] for p in result['proposals'] if p['kind']=='contacts')
+        self.assertEqual((contact['name'],contact['role']),('Jamie Jones','State UIC'))
+        for changed in ('Jamie Jones State UIC', 'Jamie Jones - State - UIC', ' - State UIC'):
+            held = self.extract(HTML.replace('</main>', card.replace('Jamie Jones - State UIC',changed)+'</main>'))
+            self.assertFalse(any(p['kind']=='contacts' for p in held['proposals']))
+            self.assertTrue(any(h['kind']=='contacts' for h in held['holds']))
+        self.page['review_rules']['contacts']['fields']['email']['split_text'] = dict(separator='@',index=0)
+        with self.assertRaises(ValueError): validate_review_rules(self.page['review_rules'])
+
     def test_unique_office_unit_uses_existing_office_identity_without_renaming_staff(self):
         self.page['review_rules']['contacts']['organization_office_units']=True
         del self.page['review_rules']['contacts']['fields']['email']

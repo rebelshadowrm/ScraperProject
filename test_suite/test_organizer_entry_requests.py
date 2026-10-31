@@ -77,5 +77,24 @@ class EntryRequestTests(unittest.TestCase):
                 self.assertEqual(len(json.loads(saved['entry_requests'])),3)
             finally: store.close()
 
+    def test_page_mappings_deliver_by_capture_time_without_skipping_unknown_results(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store=OrganizerStore(Path(directory)/'state.sqlite3')
+            try:
+                older=plan(); older['source_id']='z-contact-page'
+                newer=copy.deepcopy(older); newer['source_id']='a-about-page'
+                store.register([older,newer])
+                text='An explicit official organization summary'
+                fact=dict(value=text,digest=digest(text),source_url=older['pages'][0]['url'],recipe=older['recipe_version'])
+                store.observed(newer,{'description':fact},observed_at='2026-10-30T06:00:00-05:00')
+                store.observed(older,{'description':fact},observed_at='2026-10-30T10:00:00Z')
+                queued=store.pending()
+                self.assertEqual([json.loads(row['envelope'])['source_id'] for row in queued],['z-contact-page','a-about-page'])
+                store.delivery_failed(queued[0],'Unknown outcome',delay=3600)
+                changed='A changed explicit official summary'
+                store.observed(older,{'description':dict(fact,value=changed,digest=digest(changed))},observed_at='2026-10-30T12:00:00Z')
+                self.assertEqual([json.loads(row['envelope'])['source_id'] for row in store.pending()],['a-about-page'])
+            finally: store.close()
+
 
 if __name__=='__main__': unittest.main()

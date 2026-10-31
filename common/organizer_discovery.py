@@ -128,7 +128,11 @@ def discover_organization(row, fetcher, *, page_limit=3, byte_limit=3_000_000):
     if not url:
         result['holds'].append('No established official URL; no name-only guess')
         return result
-    parsed = public_url(url)
+    try:
+        parsed = public_url(url)
+    except (ValueError,TypeError):
+        result['holds'].append('Established URL is not supported public HTTPS; retain it for review without changing its identity')
+        return result
     hosts = {parsed.hostname}
     hosts.add(parsed.hostname[4:] if parsed.hostname.startswith('www.') else 'www.' + parsed.hostname)
     # Respect inherited provider access gates, even during one-time discovery.

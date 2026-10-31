@@ -197,12 +197,16 @@ class OrganizerStore:
                             (failures, str(error)[:400], time.time() + max(delay, min(86400, 60 * 2 ** min(failures, 10))), identity))
 
     def pending(self, limit=10):
-        # Preserve revision order per profile; a newer revision cannot skip a
-        # retained unknown result. Receiver must independently reject stale input.
+        # Preserve revision order within a source, then source chronology across
+        # page mappings. Hash identity order can otherwise deliver a newer About
+        # page before an already-queued Contact page for the same organizer.
+        # Retained unknown results still block that source's newer revisions;
+        # receiver authority and stale checks remain the final decision.
         return list(self.db.execute('''SELECT o.*,r.envelope FROM organizer_outbox o JOIN organizer_observations r
             USING(identity,sequence) WHERE o.status='pending' AND o.retry_at<=?
             AND NOT EXISTS (SELECT 1 FROM organizer_outbox p WHERE p.identity=o.identity
-                AND p.sequence<o.sequence AND p.status='pending') ORDER BY o.identity,o.sequence LIMIT ?''', (time.time(), limit)))
+                AND p.sequence<o.sequence AND p.status='pending')
+            ORDER BY julianday(json_extract(r.envelope,'$.observed_at')),o.identity,o.sequence LIMIT ?''', (time.time(), limit)))
 
     def bind(self, destination, endpoint):
         with self.db:

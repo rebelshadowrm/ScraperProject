@@ -77,6 +77,12 @@ class InventoryDiscoveryTests(unittest.TestCase):
         self.assertEqual(report['pages'],[])
         self.assertIn('locally disabled',report['holds'][0])
 
+    def test_unsupported_existing_url_is_a_hold_without_aborting_other_organizers(self):
+        row=dict(organizer_id='existing',sport='softball',name='Legacy site',canonical_url='http://official.example.test/legacy.asp')
+        report=discover_organization(row,None)
+        self.assertEqual(report['pages'],[])
+        self.assertIn('not supported public HTTPS',report['holds'][0])
+
     def test_recipe_page_budget_is_bounded_and_injected_transport_cannot_escape(self):
         value=copy.deepcopy(plan()); value['pages'][0]['byte_limit']=3_000_000
         validate_plan(value)

@@ -1,5 +1,10 @@
 # Organizer observations v1 and v2
 
+For frozen source/receiver evidence prepared for legacy reconciliation, use the
+[offline integration manifest](integration-manifest.md). It separates
+investigation, qualification, publication eligibility and retained human records;
+it creates no organization, delivery job or Excel export.
+
 Source fetching stays in the independent Windows process. Organizer profiles use
 their own SQLite queue, page cache, source observations, increasing sequences,
 outbox and target-bound receipts. Event/Excel ledgers are never opened. One queue

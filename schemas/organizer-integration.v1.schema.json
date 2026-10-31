@@ -1,0 +1,771 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "kind",
+    "evidence_scope",
+    "inventory_captured_at",
+    "report_generated_at",
+    "builder_commit",
+    "evidence_commits",
+    "inputs",
+    "policy",
+    "summary",
+    "usssa_softball_state_affiliate_ids",
+    "receiver_dependencies",
+    "candidates",
+    "input_roles"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "kind": {
+      "const": "organizer_integration_manifest"
+    },
+    "evidence_scope": {
+      "const": "internal_offline_reconciliation_not_receiver_payload_or_publication_instruction"
+    },
+    "inventory_captured_at": {
+      "type": "string"
+    },
+    "report_generated_at": {
+      "type": "string"
+    },
+    "builder_commit": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "evidence_commits": {
+      "type": "object"
+    },
+    "inputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "sha256"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "shared_delivery_authorized",
+        "new_organization_creation_authorized",
+        "recurring_scheduling_enabled",
+        "legacy_crosswalk_verified",
+        "receiver_updates_existing_mapped_organizations_only",
+        "never_copy_snapshot_authority_into_target"
+      ],
+      "properties": {
+        "shared_delivery_authorized": {
+          "const": false
+        },
+        "new_organization_creation_authorized": {
+          "const": false
+        },
+        "recurring_scheduling_enabled": {
+          "const": false
+        },
+        "legacy_crosswalk_verified": {
+          "const": false
+        },
+        "receiver_updates_existing_mapped_organizations_only": {
+          "const": true
+        },
+        "never_copy_snapshot_authority_into_target": {
+          "const": true
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/sport_summary"
+      }
+    },
+    "usssa_softball_state_affiliate_ids": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}$"
+      }
+    },
+    "receiver_dependencies": {
+      "type": "object"
+    },
+    "candidates": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/candidate"
+      }
+    },
+    "input_roles": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "completeness",
+        "snapshot",
+        "plans"
+      ],
+      "properties": {
+        "completeness": {
+          "type": "string"
+        },
+        "snapshot": {
+          "type": "string"
+        },
+        "plans": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Internal organizer integration manifest v1",
+  "$defs": {
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "organization_id",
+        "sport",
+        "name",
+        "identity",
+        "providers",
+        "observation_source_ids",
+        "authorship",
+        "eligibility",
+        "disposition",
+        "qualification",
+        "legacy_reconciliation",
+        "official_sources",
+        "observed_fields",
+        "retained_profile",
+        "retained_profile_basis",
+        "original_snapshot_profile",
+        "authority_snapshot",
+        "public_profile_readback",
+        "discovery_candidates_not_approved",
+        "restrictions",
+        "delivery_evidence"
+      ],
+      "properties": {
+        "organization_id": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}$"
+        },
+        "sport": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "name": {
+          "type": "string"
+        },
+        "identity": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "slug",
+            "status",
+            "record_kind",
+            "canonical_website",
+            "aliases",
+            "domains",
+            "original_tournament_associations",
+            "usssa_state_affiliate"
+          ],
+          "properties": {
+            "slug": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "record_kind": {
+              "type": "string"
+            },
+            "canonical_website": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "aliases": {
+              "type": "array"
+            },
+            "domains": {
+              "type": "array"
+            },
+            "original_tournament_associations": {
+              "type": "integer"
+            },
+            "usssa_state_affiliate": {
+              "type": "boolean"
+            }
+          }
+        },
+        "providers": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "observation_source_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "authorship": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "creation_source",
+            "classification",
+            "manager_count",
+            "preserve_existing_human_publication_without_scraper_qualification",
+            "preserve_existing_status"
+          ],
+          "properties": {
+            "creation_source": {
+              "type": "string"
+            },
+            "classification": {
+              "type": "string",
+              "enum": [
+                "recorded_member_authored",
+                "scraper_created",
+                "authorship_unresolved"
+              ]
+            },
+            "manager_count": {
+              "type": "integer"
+            },
+            "preserve_existing_human_publication_without_scraper_qualification": {
+              "const": true
+            },
+            "preserve_existing_status": {
+              "const": true
+            }
+          }
+        },
+        "eligibility": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "investigation",
+            "successful_extraction",
+            "independent_qualification",
+            "source_ready_for_public_auto_seeding",
+            "existing_only_enrichment",
+            "new_creation_evidence_eligible",
+            "new_creation_ready"
+          ],
+          "properties": {
+            "investigation": {
+              "type": "boolean"
+            },
+            "successful_extraction": {
+              "type": "boolean"
+            },
+            "independent_qualification": {
+              "type": "boolean"
+            },
+            "source_ready_for_public_auto_seeding": {
+              "type": "boolean"
+            },
+            "existing_only_enrichment": {
+              "type": "boolean"
+            },
+            "new_creation_evidence_eligible": {
+              "type": "boolean"
+            },
+            "new_creation_ready": {
+              "type": "boolean"
+            }
+          }
+        },
+        "disposition": {
+          "type": "string",
+          "enum": [
+            "source_ready_pending_reconciliation",
+            "existing_only_qualification_gap",
+            "source_publication_held",
+            "no_extracted_gain",
+            "suspended_preserve"
+          ]
+        },
+        "qualification": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "evidence",
+            "missing_requirements"
+          ],
+          "properties": {
+            "evidence": {
+              "type": "object"
+            },
+            "missing_requirements": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "legacy_reconciliation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "required",
+            "status",
+            "legacy_organization_id",
+            "approved_target_organization_id",
+            "current_organization_id",
+            "action",
+            "match_by_domain_or_name_only"
+          ],
+          "properties": {
+            "required": {
+              "const": true
+            },
+            "status": {
+              "const": "pending_not_performed"
+            },
+            "legacy_organization_id": {
+              "type": "null"
+            },
+            "approved_target_organization_id": {
+              "type": "null"
+            },
+            "current_organization_id": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}$"
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "preserve_status_only",
+                "resolve_existing_identity_before_mutation"
+              ]
+            },
+            "match_by_domain_or_name_only": {
+              "const": false
+            }
+          }
+        },
+        "official_sources": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "verified_recipe_urls",
+            "captured_pages",
+            "captured_assets",
+            "source_plans"
+          ],
+          "properties": {
+            "verified_recipe_urls": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "captured_pages": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "captured_assets": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "source_plans": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "observed_fields": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "description": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/field_assertion"
+              }
+            },
+            "canonicalWebsiteUrl": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/field_assertion"
+              }
+            },
+            "contactEmail": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/field_assertion"
+              }
+            },
+            "contactPhone": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/field_assertion"
+              }
+            },
+            "primaryRegion": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/field_assertion"
+              }
+            },
+            "city": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/field_assertion"
+              }
+            },
+            "state": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/field_assertion"
+              }
+            },
+            "profileDetails": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/field_assertion"
+              }
+            }
+          }
+        },
+        "retained_profile": {
+          "$ref": "#/$defs/retained_profile"
+        },
+        "retained_profile_basis": {
+          "const": "isolated_effective_readback_with_legacy_values_not_all_source_verified"
+        },
+        "original_snapshot_profile": {
+          "type": "object"
+        },
+        "authority_snapshot": {
+          "type": "object"
+        },
+        "public_profile_readback": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "discovery_candidates_not_approved": {
+          "type": "array"
+        },
+        "restrictions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "source_publication_hold",
+            "source_access_details",
+            "holds",
+            "quality_flags",
+            "entry_authority_holds",
+            "next_action"
+          ],
+          "properties": {
+            "source_publication_hold": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "source_access_details": {
+              "type": "array"
+            },
+            "holds": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "quality_flags": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "entry_authority_holds": {
+              "type": "array"
+            },
+            "next_action": {
+              "type": "string"
+            }
+          }
+        },
+        "delivery_evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/delivery_proof"
+          }
+        }
+      }
+    },
+    "field_assertion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "source_id",
+        "observed_at",
+        "sequence",
+        "observation_id",
+        "source_url",
+        "recipe_id",
+        "content_digest",
+        "evidence_ref",
+        "evidence",
+        "source_checked_at",
+        "receiver_result"
+      ],
+      "properties": {
+        "value": {},
+        "source_id": {
+          "type": "string"
+        },
+        "observed_at": {
+          "type": "string"
+        },
+        "sequence": {
+          "type": "integer"
+        },
+        "observation_id": {
+          "type": "string"
+        },
+        "source_url": {
+          "type": "string"
+        },
+        "recipe_id": {
+          "type": "string"
+        },
+        "content_digest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "evidence_ref": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "evidence": {
+          "type": "array"
+        },
+        "source_checked_at": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "receiver_result": {
+          "type": "object"
+        }
+      }
+    },
+    "retained_profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "description",
+        "canonicalWebsiteUrl",
+        "contactEmail",
+        "contactPhone",
+        "primaryRegion",
+        "city",
+        "state",
+        "postalCode",
+        "addressLine1",
+        "profileDetails"
+      ],
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "canonicalWebsiteUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "contactEmail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "contactPhone": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "primaryRegion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "city": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "postalCode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "addressLine1": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "profileDetails": {
+          "type": "object"
+        }
+      }
+    },
+    "delivery_proof": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "observation",
+        "receipt",
+        "receipt_file",
+        "runtime_commit",
+        "context"
+      ],
+      "properties": {
+        "observation": {
+          "type": "object"
+        },
+        "receipt": {
+          "type": "object"
+        },
+        "receipt_file": {
+          "type": "string"
+        },
+        "runtime_commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "context": {
+          "const": "disposable_local_acceptance_not_shared_delivery"
+        }
+      }
+    },
+    "sport_summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "candidates",
+        "investigation_eligible",
+        "extracted_profiles",
+        "independently_qualified",
+        "source_ready_for_public_auto_seeding",
+        "new_creation_ready",
+        "legacy_reconciliation_required",
+        "recorded_member_authored",
+        "dispositions"
+      ],
+      "properties": {
+        "candidates": {
+          "type": "integer"
+        },
+        "investigation_eligible": {
+          "type": "integer"
+        },
+        "extracted_profiles": {
+          "type": "integer"
+        },
+        "independently_qualified": {
+          "type": "integer"
+        },
+        "source_ready_for_public_auto_seeding": {
+          "type": "integer"
+        },
+        "new_creation_ready": {
+          "type": "integer"
+        },
+        "legacy_reconciliation_required": {
+          "type": "integer"
+        },
+        "recorded_member_authored": {
+          "type": "integer"
+        },
+        "dispositions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "source_ready_pending_reconciliation",
+            "existing_only_qualification_gap",
+            "source_publication_held",
+            "no_extracted_gain",
+            "suspended_preserve"
+          ],
+          "properties": {
+            "source_ready_pending_reconciliation": {
+              "type": "integer"
+            },
+            "existing_only_qualification_gap": {
+              "type": "integer"
+            },
+            "source_publication_held": {
+              "type": "integer"
+            },
+            "no_extracted_gain": {
+              "type": "integer"
+            },
+            "suspended_preserve": {
+              "type": "integer"
+            }
+          }
+        }
+      }
+    }
+  },
+  "description": "Offline source and receiver evidence for identity reconciliation. Not a receiver payload, creation command, source permission grant or publication instruction. Run the companion semantic validator as well."
+}

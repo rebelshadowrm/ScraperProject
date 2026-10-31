@@ -3,7 +3,7 @@ import re
 from urllib.parse import urlsplit
 from common.organizer_contract import canonical, digest, public_url, validate_value
 
-SOCIAL_HOSTS = {'facebook.com': 'Facebook', 'instagram.com': 'Instagram', 'twitter.com': 'X',
+SOCIAL_HOSTS = {'facebook.com': 'Facebook', 'm.facebook.com': 'Facebook', 'instagram.com': 'Instagram', 'twitter.com': 'X',
                 'x.com': 'X', 'youtube.com': 'YouTube', 'linkedin.com': 'LinkedIn', 'tiktok.com': 'TikTok'}
 
 HOSTING_VENDOR_SOCIALS = {
@@ -17,7 +17,10 @@ HOSTING_VENDOR_SOCIALS = {
 
 def hosting_vendor_social(value):
     parsed = urlsplit(value)
-    return ((parsed.hostname or '').removeprefix('www.'), parsed.path.rstrip('/').casefold()) in HOSTING_VENDOR_SOCIALS
+    host = (parsed.hostname or '').removeprefix('www.')
+    if host == 'm.facebook.com':
+        host = 'facebook.com'
+    return (host, parsed.path.rstrip('/').casefold()) in HOSTING_VENDOR_SOCIALS
 
 
 def official_social_label(value):

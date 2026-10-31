@@ -19,6 +19,7 @@ def meaningful_about(value):
     text = ' '.join((value or '').split())
     return len(text) >= 60 and not any(pattern in text.lower() for pattern in (
         'publishes information about', 'publishes fastpitch tournament schedules and event information',
+        'official website provides information about', 'new and improved website', 'better look easier registration',
         'synthetic', 'demo fixture', 'on its official website'))
 
 

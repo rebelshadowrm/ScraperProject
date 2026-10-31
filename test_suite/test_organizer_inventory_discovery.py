@@ -47,9 +47,13 @@ class InventoryDiscoveryTests(unittest.TestCase):
 
     def test_qualification_requires_more_than_a_url_and_generic_description(self):
         value=self.snapshot(); row=value['sports']['softball']['organizations'][0]
-        row['description']='Real operator publishes information about softball on its official website.'
         row['profile_details']={'socialLinks':[{'label':'Instagram','url':'https://instagram.com/official-fixture'}]}
-        self.assertFalse(audit_inventory(value)['organizations'][0]['qualification_complete'])
+        for text in ['Real operator publishes information about softball on its official website.',
+                     "Real operator's official website provides information about softball and showcases.",
+                     'We are excited to announce the launch of our new and improved website and registration.',
+                     'Better look Easier registration A host of amazing features & MUCH MORE']:
+            row['description']=text
+            self.assertFalse(audit_inventory(value)['organizations'][0]['qualification_complete'])
         row['description']='Our nonprofit organization has provided year-round softball instruction and community programs since 1984.'
         self.assertTrue(audit_inventory(value)['organizations'][0]['qualification_complete'])
 

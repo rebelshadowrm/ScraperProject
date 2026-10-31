@@ -11,6 +11,33 @@ from common.organizer_contract import validate_plan
 
 
 class InventoryDiscoveryTests(unittest.TestCase):
+    def test_state_intro_div_is_a_profile_fact_without_importing_event_contact_names(self):
+        text='Browse upcoming youth Fast Pitch tournaments in Michigan. USSSA Michigan tournaments are fun, competitive events at family-friendly parks.'
+        html='<main><div id="module-1"><div><div>'+text+'</div></div></div><section class="events">Events <b>Unverified Event Director</b></section></main>'
+        facts,_=page_candidates('https://mifastpitch.usssa.com/',html)
+        self.assertEqual([f['value'] for f in facts if f['field']=='description'],[text])
+        self.assertFalse(any(f['field']=='contacts' for f in facts))
+        for url in ['https://unrelated.example.test/','https://mifastpitch.usssa.com/contact-us/','https://mifastpitch.usssa.com/event/example']:
+            self.assertFalse(any(f['field']=='description' for f in page_candidates(url,html)[0]))
+
+    def test_semantic_section_founder_paragraph_needs_no_main_or_about_class(self):
+        text='MID TN Softball was founded by two former college athletes and coaches from Middle Tennessee who know firsthand how challenging it can be to find quality softball exposure opportunities.'
+        facts,_=page_candidates('https://official.example.test/','<section><div><p>'+text+'</p></div></section>')
+        self.assertEqual([f['value'] for f in facts if f['field']=='description'],[text])
+
+    def test_director_login_is_not_an_official_staff_discovery_page(self):
+        facts,links=page_candidates('https://mifastpitch.usssa.com/','<a href="/my-account">Directors Login</a><a href="/contact-us/">Contact Us</a>')
+        self.assertEqual([link['url'] for link in links],['https://mifastpitch.usssa.com/contact-us/'])
+
+    def test_third_person_intro_requires_the_mapped_organization_name(self):
+        text='Premier Sports Tournaments (PST), a division of EL1 Sports, champions the transformative power of sports by providing expert instruction and administrative solutions nationwide.'
+        html='<div id="About"><p>'+text+'</p></div><a href="/our-story">Our Story</a>'
+        self.assertFalse(any(f['field']=='description' for f in page_candidates('https://official.example.test/',html)[0]))
+        facts,links=page_candidates('https://official.example.test/',html,organization_name='Premier Sports Tournaments')
+        self.assertEqual([f['value'] for f in facts if f['field']=='description'],[text])
+        self.assertFalse(any(f['field']=='description' for f in page_candidates('https://official.example.test/',html,organization_name='Different Organization')[0]))
+        self.assertEqual(links[0]['url'],'https://official.example.test/our-story')
+
     def test_visible_challenge_is_blocked_but_ordinary_captcha_asset_is_not(self):
         self.assertTrue(blocked_html('<html><title>Just a moment</title><body>Verify you are human</body></html>'))
         self.assertTrue(blocked_html('<html><script src="/cf-chl-challenge"></script></html>'))

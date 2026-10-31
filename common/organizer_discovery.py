@@ -18,7 +18,7 @@ def profile_discovery_url(url):
     # Company staff/About pages are useful; player directories and editorial or
     # event content are outside organizer-profile discovery, even when their
     # link text happens to contain "staff", "team" or "about".
-    return not re.search(r'/(?:news|players?|rosters?|rankings|teams|events?|tournaments?)(?:/|$)',urlsplit(url).path,re.I)
+    return not re.search(r'/(?:news|players?|rosters?|rankings|teams|events?|tournaments?|my-account|account|login|logout|sign-in|sign-up|dashboard)(?:/|$)',urlsplit(url).path,re.I)
 
 
 def css_path(node):
@@ -34,7 +34,7 @@ def css_path(node):
     return ' > '.join(pieces)
 
 
-def page_candidates(url, body):
+def page_candidates(url, body, *, organization_name=None):
     if not profile_discovery_url(url):
         return [], []
     soup = BeautifulSoup(body, 'html.parser')
@@ -42,7 +42,7 @@ def page_candidates(url, body):
         node.decompose()
     facts, links = [], []
     about_page = bool(re.search(r'about|mission|who-we-are', url, re.I))
-    paragraphs = soup.select('main p, article p, [class*="about"] p, footer p')
+    paragraphs = soup.select('main p, article p, [role="main"] p, section p, [id*="about" i] p, [class*="about" i] p, footer p')
     if about_page:
         paragraphs = [node for node in soup.select('p, td, div, section') if not node.find(['p','div','td','section'])
                       and not node.find_parent(['nav','header','footer'])]
@@ -65,7 +65,9 @@ def page_candidates(url, body):
             transform = {'text_sentences':2}
         if not 60 <= len(text) <= 1200 or not meaningful_about(text):
             continue
-        if not re.search(r'\b(we|our|mission|founded|organization|dedicated|since|committed|serving|host of|provides)\b', text, re.I):
+        named_intro=bool(organization_name and re.search(r'(?<!\w)'+re.escape(organization_name)+r'(?!\w)',text,re.I)
+                         and re.search(r'\b(is|was|division|provides|organizes|operates|runs|champions)\b',text,re.I))
+        if not named_intro and not re.search(r'\b(we|our|mission|founded|organization|dedicated|since|committed|serving|host of|provides)\b', text, re.I):
             continue
         if re.search(r'cookie|privacy policy|all rights reserved|subscribe|sign up|password|javascript', text, re.I):
             continue
@@ -96,7 +98,7 @@ def page_candidates(url, body):
             facts.append(dict(field='socialLinks', value={'label':social, 'url':target}, source_url=url,
                               selector=css_path(node), attribute='href', evidence=label or target,
                               kind='official_account_link', recipe_id='official-discovery-1'))
-        if re.search(r'\b(about|mission|contact|staff|directors?|leadership|who we are|our team)\b', label, re.I) and not social and profile_discovery_url(target):
+        if re.search(r'\b(about|mission|contact|staff|directors?|leadership|who we are|our team|our story|history)\b', label, re.I) and not social and profile_discovery_url(target):
             links.append(dict(url=target, label=label, source_url=url, selector=css_path(node)))
             if re.search(r'\bcontact\b',label,re.I) and urlsplit(target).hostname.removeprefix('www.') == urlsplit(url).hostname.removeprefix('www.'):
                 facts.append(dict(field='sourceLinks',value={'label':'Contact','url':target},source_url=url,
@@ -106,6 +108,18 @@ def page_candidates(url, body):
     # ordinary visible phone link. Protected/obfuscated email is not decoded.
     # This does not apply to event registrants or a generic person-name match.
     host = urlsplit(url).hostname or ''
+    # Official state portals place their jurisdiction/program introduction in a
+    # DIV rather than a paragraph, and describe USSSA in third person. Limit this
+    # template to the explicitly mapped state Fastpitch homepage and its hero;
+    # never summarize event cards or infer a person/role from tournament listings.
+    if re.fullmatch(r'[a-z]{2}fastpitch\.usssa\.com',host) and urlsplit(url).path in ('','/'):
+        for node in soup.select('#module-1 div'):
+            text=' '.join(node.get_text(' ',strip=True).split())
+            if not re.fullmatch(r'Browse upcoming youth Fast Pitch tournaments in ([A-Z][A-Za-z ]{1,40})\. USSSA \1 tournaments are [^.]{10,180}\.',text):
+                continue
+            facts.append(dict(field='description',value=text,source_url=url,selector=css_path(node),
+                              kind='official_state_program_intro',evidence=text,recipe_id='usssa-state-intro-1'))
+            break
     if host.endswith('.usssa.com') and re.search(r'/contact',url,re.I):
         selector = 'li.swiper-slide:has(a[href^="tel:"])'
         for card in soup.select(selector)[:20]:
@@ -167,7 +181,7 @@ def discover_organization(row, fetcher, *, page_limit=3, byte_limit=3_000_000):
         targets = {urlunsplit(('https',host,parts.path or '/',parts.query,'')) for host in hosts}
         try:
             resolved, body = fetcher.page(page, targets, byte_limit=byte_limit, redirect_hosts=hosts)
-            candidates, links = page_candidates(resolved, body)
+            candidates, links = page_candidates(resolved, body,organization_name=row['name'])
             result['pages'].append(dict(url=resolved, digest=digest(body), checked_at=utcnow(), body_bytes=len(body.encode('utf-8'))))
             result['candidates'].extend(candidates)
             for link in links:

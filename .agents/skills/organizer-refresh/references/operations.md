@@ -179,7 +179,12 @@ summary. Do not mechanically promote a pilot recipe to production.
 Reads use public HTTPS with pinned DNS addresses, certificate validation, no
 cookies/proxies, explicit redirect targets, robots rules, time/byte/request caps,
 conditional headers and per-domain delays. Robots errors fail closed except
-404. There are no inline network retries: failures use durable backoff and
+404. Canonical www/apex robots redirects follow at most three bounded HTTPS
+reads with validated public destinations, shared pacing and the normal request/
+byte/timeout budgets. Foreign hosts, loops, HTML policy responses and final
+Disallow rules stop collection. Ordinary page redirects still require planned
+targets; robots redirects do not grant arbitrary page access.
+Failures use durable backoff and
 Retry-After domain cooldown. Discovery is separate recipe-authoring work; a
 failed selector is held rather than triggering an unbounded link crawl.
 Successful extraction is cached by source URL, normalized body digest, complete

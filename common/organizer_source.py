@@ -11,7 +11,7 @@ import ssl
 import time
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 from urllib.robotparser import RobotFileParser
 
 from bs4 import BeautifulSoup
@@ -137,11 +137,25 @@ class Fetcher:
         parsed = public_url(url)
         origin = 'https://' + parsed.hostname
         if origin not in self.robots:
-            self.metrics['robots'] += 1
-            status, _, data = self.read(origin + '/robots.txt')
+            robots_url=origin+'/robots.txt'
+            hosts={parsed.hostname,parsed.hostname.removeprefix('www.'),'www.'+parsed.hostname.removeprefix('www.')}
+            for attempt in range(3):
+                before=self.metrics['requests']
+                try:status,headers,data=self.read(robots_url,byte_limit=500_000)
+                finally:self.metrics['robots']+=self.metrics['requests']-before
+                if status not in (301,302,303,307,308):break
+                target=urljoin(robots_url,headers.get('location',''))
+                public_url(target,hosts)
+                # Canonical www/apex redirects share the same pacing budget.
+                next_host=urlsplit(target).hostname
+                self.last_domain[next_host]=max(self.last_domain.get(next_host,0),self.last_domain.get(urlsplit(robots_url).hostname,0))
+                robots_url=target
+            else:raise SourceFailure('Robots redirect budget exhausted')
             if status == 404:
                 self.robots[origin] = None
             elif status == 200:
+                if re.search(br'<(?:!doctype|html|head|body)\b',data[:1024],re.I):
+                    raise SourceFailure('Robots policy returned HTML; no source fetch permitted')
                 policy = RobotFileParser()
                 policy.parse(data.decode('utf-8', errors='replace').splitlines())
                 self.robots[origin] = policy

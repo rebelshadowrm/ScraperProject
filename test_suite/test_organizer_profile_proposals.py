@@ -24,6 +24,14 @@ HTML = '''<html><h1>Fixture Association</h1><main>
 
 
 class ProposalTests(unittest.TestCase):
+    def test_explicit_direct_name_text_excludes_nested_role_without_guessing_from_email(self):
+        self.page['review_rules']['contacts']['fields']['name']['direct_text']=True
+        result=self.extract(HTML.replace('Pat Smith</b>','Pat Smith<small>Nested job label</small></b>'))
+        self.assertEqual(next(p for p in result['proposals'] if p['kind']=='contacts')['value'][0]['name'],'Pat Smith')
+        for value in ('yes',1):
+            self.page['review_rules']['contacts']['fields']['name']['direct_text']=value
+            with self.assertRaises(ValueError):validate_review_rules(self.page['review_rules'])
+
     def setUp(self):
         self.plan = plan()
         self.plan['permission']['public_contacts'] = False

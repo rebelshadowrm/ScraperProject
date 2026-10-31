@@ -30,7 +30,7 @@ def validate_review_rules(rules):
             if not isinstance(fields, dict) or not fields or not set(fields) <= {'name', 'role', 'email', 'phone'}:
                 raise ValueError('Unsupported business-contact card fields')
             for field, spec in fields.items():
-                if not isinstance(spec, dict) or not set(spec) <= {'selector', 'attribute', 'strip_prefix'}:
+                if not isinstance(spec, dict) or not set(spec) <= {'selector', 'attribute', 'strip_prefix', 'direct_text'}:
                     raise ValueError('Invalid contact field recipe')
                 if not isinstance(spec.get('selector'), str) or not 1 <= len(spec['selector']) <= 300:
                     raise ValueError('Contact fields need bounded selectors within each card')
@@ -38,6 +38,8 @@ def validate_review_rules(rules):
                     raise ValueError('Unsupported business-contact attribute')
                 if spec.get('strip_prefix') not in (None, 'mailto:', 'tel:'):
                     raise ValueError('Unsupported business-contact prefix')
+                if 'direct_text' in spec and (type(spec['direct_text']) is not bool or field not in ('name','role') or spec.get('attribute')):
+                    raise ValueError('Direct text is only supported for explicit contact names/roles')
         terms = rule.get('required_text', [])
         if not isinstance(terms, list) or len(terms) > 8 or any(not isinstance(term, str) or not term.strip() or len(term) > 120 for term in terms):
             raise ValueError('Review context must use bounded literal terms')
@@ -46,7 +48,7 @@ def validate_review_rules(rules):
 
 
 def _text(node, spec):
-    raw = node.get(spec['attribute'], '') if spec.get('attribute') else node.get_text(' ', strip=True)
+    raw = node.get(spec['attribute'], '') if spec.get('attribute') else ' '.join(node.find_all(string=True,recursive=False)) if spec.get('direct_text') else node.get_text(' ', strip=True)
     prefix = spec.get('strip_prefix')
     if not isinstance(raw, str) or prefix and not raw.startswith(prefix):
         raise ValueError('Source field does not match its recipe')

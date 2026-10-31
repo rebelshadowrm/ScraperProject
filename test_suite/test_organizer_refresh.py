@@ -343,6 +343,33 @@ class OrganizerTests(unittest.TestCase):
         with self.assertRaises(SourceFailure):
             fetcher.page(self.p['pages'][0]['url'], {self.p['pages'][0]['url']})
 
+    def test_canonical_robots_redirect_is_bounded_and_final_policy_is_enforced(self):
+        for allowed in (True,False):
+            calls=[]
+            def request(url,headers,timeout):
+                calls.append(url)
+                if url=='https://official.example.test/robots.txt':return 301,{'location':'https://www.official.example.test/robots.txt'},b''
+                if url.endswith('/robots.txt'):return 200,{},b'User-agent: *\n'+(b'Allow: /' if allowed else b'Disallow: /')
+                return 200,{'content-type':'text/html'},HTML
+            fetcher=Fetcher(self.store,request=request);fetcher.domain_delay=0
+            if allowed:
+                fetcher.page(self.p['pages'][0]['url'],{self.p['pages'][0]['url']})
+                self.assertEqual((fetcher.metrics['requests'],fetcher.metrics['robots'],fetcher.metrics['pages']),(3,2,1))
+            else:
+                with self.assertRaises(SourceFailure):fetcher.page(self.p['pages'][0]['url'],{self.p['pages'][0]['url']})
+                self.assertEqual(len(calls),2)
+
+    def test_unsafe_looping_and_html_robots_redirects_never_fetch_a_source_page(self):
+        for target in ['https://127.0.0.1/robots.txt','https://other.example.test/robots.txt','http://official.example.test/robots.txt','https://official.example.test/robots.txt',None]:
+            calls=[]
+            def request(url,headers,timeout):
+                calls.append(url)
+                return (200,{},b'<html>Not a robots policy</html>') if target is None else (301,{'location':target},b'')
+            fetcher=Fetcher(self.store,request=request);fetcher.domain_delay=0
+            with self.assertRaises((SourceFailure,ValueError)):fetcher.page(self.p['pages'][0]['url'],{self.p['pages'][0]['url']})
+            self.assertLessEqual(len(calls),3)
+            self.assertEqual(fetcher.metrics['pages'],0)
+
     def test_private_dns_rejected_and_request_budget_enforced(self):
         for address in ('127.0.0.1', '169.254.169.254', '10.0.0.1', '::1', '192.0.2.1'):
             with patch('socket.getaddrinfo', return_value=[(0, 0, 0, '', (address, 443))]):

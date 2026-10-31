@@ -228,6 +228,17 @@ same selected section. At most twenty contacts across selected sections/maps
 are processed. Retain sport/role context; a shared staff page does not authorize
 Baseball-specific staff on a Softball profile. This changes source recipes only,
 not receiver entry identities, authority or publication permissions.
+For official social accounts published only in JSON-LD, `social_links` may use
+`selector:'script[type="application/ld+json"]'` and
+`json_ld:{name:'Exact source organization name',url:'https://official.example/'}`
+instead of `attribute:'href'`. The selector must match one JSON-LD script and
+the root object, root list or `@graph` must contain one matching Organization,
+SportsOrganization or LocalBusiness. Only that object's literal `sameAs` URLs
+are read; existing account/vendor filters still apply. The script is bounded to
+100 KB, the graph and source URL list to forty entries, and accepted accounts to
+twenty. Missing/duplicate identity or malformed data holds social links without
+clearing values or blocking independent contacts. Review the exact identity and
+sport mapping; a publisher or another graph organization is not the target.
 For one explicitly labeled office unit, a reviewed contact rule may set
 `organization_office_units:true`. Both its unit name and role must end in Office;
 exact source labels stay in evidence while the wire entry uses the existing

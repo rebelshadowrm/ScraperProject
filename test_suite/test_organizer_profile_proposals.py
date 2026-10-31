@@ -184,6 +184,59 @@ class ProposalTests(unittest.TestCase):
             self.page['review_rules']['contacts']['fields']['name']['direct_text']=value
             with self.assertRaises(ValueError):validate_review_rules(self.page['review_rules'])
 
+    def test_json_ld_social_accounts_match_one_declared_organization_not_other_graph_nodes(self):
+        identity = dict(name='Fixture Association', url='https://official.example.test/')
+        self.page['review_rules']['social_links'] = dict(selector='script.organization', json_ld=identity)
+        organization = dict(identity, **{'@type': 'SportsOrganization', 'sameAs': [
+            'https://www.facebook.com/fixture-association',
+            'https://www.instagram.com/fixture-association/',
+            'https://www.facebook.com/groups/community',
+            'https://m.facebook.com/wix']})
+        publisher = dict(name='Hosting company', url='https://vendor.example.test/', **{
+            '@type': 'Organization', 'sameAs': ['https://www.facebook.com/unrelated-publisher']})
+
+        def html(nodes):
+            return HTML + '<script class="organization" type="application/ld+json">' + json.dumps({'@graph': nodes}) + '</script>'
+
+        result = self.extract(html([publisher, organization]))
+        social = next(item for item in result['proposals'] if item['kind'] == 'social_links')
+        self.assertEqual([item['label'] for item in social['value']], ['Facebook', 'Instagram'])
+        self.assertNotIn('unrelated-publisher', str(social))
+        self.assertEqual(social['observed_at'], self.checked)
+        self.assertTrue(any(item['field'] == 'organization_identity' for item in social['evidence']))
+        reordered = next(item for item in self.extract(html([organization, publisher]))['proposals'] if item['kind'] == 'social_links')
+        self.assertEqual(social['proposal_id'], reordered['proposal_id'])
+        # A configured second sport does not gain a different organization on a shared host.
+        self.page['review_rules']['social_links']['json_ld']['name'] = 'Other Sport Association'
+        held = self.extract(html([organization, publisher]))
+        self.assertTrue(any(item['kind'] == 'social_links' for item in held['holds']))
+        self.assertFalse(any(item['kind'] == 'social_links' for item in held['proposals']))
+        self.assertTrue(any(item['kind'] == 'contact_url' for item in held['proposals']))
+
+    def test_json_ld_redesign_ambiguity_and_bounds_hold_social_without_erasing_independent_facts(self):
+        identity = dict(name='Fixture Association', url='https://official.example.test/')
+        rule = dict(selector='script.organization', json_ld=identity)
+        self.page['review_rules']['social_links'] = rule
+        organization = dict(identity, **{'@type': 'Organization', 'sameAs': ['https://www.facebook.com/fixture-association']})
+        def script(value, content_type='application/ld+json'):
+            return '<script class="organization" type="'+content_type+'">'+value+'</script>'
+        good = json.dumps(organization)
+        for fragment in ('', script('not JSON'), script(good, 'text/javascript'), script(good)*2,
+                         script(json.dumps({'@graph': [organization, organization]})),
+                         script(json.dumps(dict(organization, sameAs=[]))),
+                         script(json.dumps(dict(organization, sameAs=['https://facebook.com/fixture-association']*41))),
+                         script(json.dumps({'@graph': [organization]*41})), script(' '*100_001+good)):
+            with self.subTest(fragment=fragment[:80]):
+                result = self.extract(HTML+fragment)
+                self.assertTrue(any(item['kind'] == 'social_links' for item in result['holds']))
+                self.assertFalse(any(item['kind'] == 'social_links' for item in result['proposals']))
+                self.assertTrue(any(item['kind'] == 'contact_url' for item in result['proposals']))
+        for invalid in (dict(rule, attribute='href'), dict(rule, json_ld=dict(identity, path=['sameAs'])),
+                        dict(rule, json_ld=dict(identity, url='javascript:alert(1)'))):
+            self.page['review_rules']['social_links'] = invalid
+            with self.assertRaises(ValueError):
+                validate_review_rules(self.page['review_rules'])
+
     def setUp(self):
         self.plan = plan()
         self.plan['permission']['public_contacts'] = False

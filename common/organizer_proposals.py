@@ -4,6 +4,7 @@ No network, source discovery crawl, authority changes or receiver envelope here.
 Contact rules must explicitly target public organization business-contact cards.
 Array order has no meaning; the receiver owns field and entry authority.
 """
+import json
 from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
@@ -58,9 +59,18 @@ def validate_review_rules(rules):
             raise ValueError('Review rules need bounded deterministic selectors')
         allowed = {'selector', 'required_text'}
         if kind in ('contact_url', 'social_links'):
-            allowed.add('attribute')
-            if rule.get('attribute') != 'href':
-                raise ValueError('Review links require actual href evidence')
+            if kind == 'social_links' and 'json_ld' in rule:
+                allowed.add('json_ld')
+                identity = rule['json_ld']
+                if (not isinstance(identity, dict) or set(identity) != {'name', 'url'}
+                        or not isinstance(identity['name'], str) or not identity['name'].strip()
+                        or len(identity['name']) > 200):
+                    raise ValueError('Structured social rules require an exact declared organization identity')
+                public_url(identity['url'])
+            else:
+                allowed.add('attribute')
+                if rule.get('attribute') != 'href':
+                    raise ValueError('Review links require actual href evidence')
         if kind == 'contacts':
             allowed |= {'purpose', 'fields', 'field_sets', 'organization_office_units'}
             if rule.get('purpose') != 'organization_business_contacts':
@@ -118,6 +128,34 @@ def _link(raw, source, hosts=None):
     return value, parsed
 
 
+def _json_ld_social(nodes, identity):
+    """Read only sameAs on one explicitly mapped organization; never execute JS."""
+    if len(nodes) != 1 or nodes[0][:2] != ('script', 'application/ld+json'):
+        raise ValueError('Missing or ambiguous organization structured-data script')
+    encoded = nodes[0][2]
+    if len(encoded.encode('utf-8')) > 100_000:
+        raise ValueError('Organization structured-data script exceeds its bound')
+    document = json.loads(encoded)
+    items = document.get('@graph', [document]) if isinstance(document, dict) else document
+    if not isinstance(items, list) or not 1 <= len(items) <= 40:
+        raise ValueError('Organization structured-data graph is missing or unbounded')
+    matches = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        types = item.get('@type', [])
+        types = [types] if isinstance(types, str) else types
+        if (isinstance(types, list) and any(t in ('Organization', 'SportsOrganization', 'LocalBusiness') for t in types)
+                and all(item.get(field) == value for field, value in identity.items())):
+            matches.append(item)
+    if len(matches) != 1:
+        raise ValueError('Exact organization structured-data identity is missing or ambiguous')
+    links = matches[0].get('sameAs')
+    if not isinstance(links, list) or not 1 <= len(links) <= 40 or any(not isinstance(link, str) for link in links):
+        raise ValueError('Organization sameAs accounts are missing or unbounded')
+    return links
+
+
 def extract_profile_proposals(plan, page, body, observed_at):
     """Return individually inspectable candidates and extraction holds.
 
@@ -134,6 +172,9 @@ def extract_profile_proposals(plan, page, body, observed_at):
     if plan['sport'] not in page.get('sport_scope', []):
         raise ValueError('Review page is not mapped to this sport')
     soup = BeautifulSoup(source_html(page,body), 'html.parser')
+    social_rule = rules.get('social_links', {})
+    structured_nodes = [(node.name, node.get('type'), node.get_text())
+                        for node in soup.select(social_rule['selector'], limit=2)] if 'json_ld' in social_rule else []
     for node in soup(['script', 'style', 'noscript', 'template']):
         node.decompose()
     proposals, holds = [], []
@@ -150,12 +191,16 @@ def extract_profile_proposals(plan, page, body, observed_at):
                 value, _ = _link(raw, page['url'], plan['official_hosts'])
                 evidence = [dict(field='contactUrl', value=raw, selector=rule['selector'])]
             elif kind == 'social_links':
-                nodes = soup.select(rule['selector'])
-                if len(nodes) > 40:
-                    raise ValueError('Social selector exceeds its bound')
+                if 'json_ld' in rule:
+                    raw_links = _json_ld_social(structured_nodes, rule['json_ld'])
+                    evidence.append(dict(field='organization_identity', value=json.dumps(rule['json_ld'], sort_keys=True), selector=rule['selector']))
+                else:
+                    nodes = soup.select(rule['selector'])
+                    if len(nodes) > 40:
+                        raise ValueError('Social selector exceeds its bound')
+                    raw_links = [_text(node, rule) for node in nodes]
                 links = {}
-                for node in nodes:
-                    raw = _text(node, rule)
+                for raw in raw_links:
                     value_url, parsed = _link(raw, page['url'])
                     label = source_social_label(value_url)
                     if not label:
@@ -205,7 +250,7 @@ def extract_profile_proposals(plan, page, body, observed_at):
                 content_digest=digest(value), evidence=evidence)
             proposals.append(dict(material, proposal_id=digest(material), observed_at=observed_at, status=status,
                 authority_boundary='profileDetails_entries' if kind != 'organization_name' else 'canonical_identity_review'))
-        except (ValueError, TypeError, SyntaxError) as exc:
+        except (ValueError, TypeError, SyntaxError, RecursionError) as exc:
             holds.append(dict(kind=kind, source_url=page['url'], recipe_id=plan['recipe_version'],
                 observed_at=observed_at, reason=str(exc), action='retain_last_known_no_empty_proposal'))
     return dict(proposals=proposals, holds=holds)

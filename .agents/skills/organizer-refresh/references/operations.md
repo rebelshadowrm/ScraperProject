@@ -250,12 +250,28 @@ preserves original source check times and makes no new source requests. It must
 not load hosted credentials or use a shared database. Ordinary CI does not claim
 this private captured-pilot case without those explicit inputs.
 
+For other reviewed capture cohorts, `test_suite/organizer_seed_capture_client.py`
+is the bounded receiver fixture client. Its `--plans`, `--cache`, `--state` and
+`--report` inputs are explicit local paths; at most twenty existing organizers
+and eighty page recipes are accepted. The owned receiver fixture supplies
+`ORGANIZER_DISPOSABLE_ACCEPTANCE=true` and generated per-sport
+`ORGANIZER_SEED_<SPORT>_ENDPOINT` / `_TOKEN` environment values. Only literal
+loopback receivers are allowed. The client reads the original cache read-only,
+uses normal refresh/extraction/outbox/delivery, preserves capture timestamps and
+persists restart/retry receipts in its separate target-bound state. It makes
+zero source requests, never accesses the website database, and cannot turn a
+captured page into a fresh check after automation was reenabled. Repeat using
+the same state and receiver; do not reset sequences or reuse a received ledger
+against a different target.
+
 # Disabled Windows Task Scheduler definition
 
 `powershell -NoProfile -File scripts/prepare_organizer_task.ps1 -Inventory <absolute-inventory>`
-exports a disabled daily 03:30 local-time acquisition-only task with absolute
-paths, working directory, IgnoreNew and a three-minute outer limit. It neither
-registers nor enables it. Keep the host in Central Standard Time with DST.
+exports a disabled on-demand acquisition-only task with no recurring trigger,
+absolute paths, working directory, IgnoreNew and a three-minute outer limit.
+It neither registers nor enables it. New source plans default to annual
+eligibility; use the bounded manual/pre-season command when needed. A later
+owner-selected annual calendar is independent from per-field automation.
 The definition uses Password logon for unattended network access; Windows asks
 for registration credentials later. Do not select S4U/"Do not store password":
 [Microsoft documents its network restriction](https://learn.microsoft.com/en-us/windows/win32/api/taskschd/ne-taskschd-task_logon_type).

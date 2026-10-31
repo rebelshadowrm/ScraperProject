@@ -67,6 +67,19 @@ class OrganizerTests(unittest.TestCase):
                 validate_envelope(item)
         self.assertEqual(self.requested, [])
 
+    def test_shared_page_read_before_reenable_is_not_redated_as_a_fresh_observation(self):
+        page=self.p['pages'][0]['url'];fetcher=self.fetcher()
+        captured='2026-10-31T00:00:00+00:00'
+        with patch('common.organizer_store.utcnow',return_value=captured):
+            fetcher.page(page,{page})
+        self.store.request_refresh(self.p['destination'],self.p['sport'],dict(organizer_id=self.p['organizer_id'],source_id=self.p['source_id'],
+            field_key='description',requested_at='2026-10-31T00:01:00+00:00'))
+        with patch('common.organizer_store.utcnow',return_value='2026-10-31T00:02:00+00:00'):
+            report=refresh(self.store,dry_run=False,fetcher=fetcher)
+        self.assertEqual(report['failed'],0)
+        self.assertEqual(json.loads(self.store.pending()[0]['envelope'])['observed_at'],captured)
+        self.assertIsNone(self.store.db.execute('SELECT attempted_sequence FROM organizer_refresh_requests').fetchone()[0])
+
     def test_strict_field_source_and_sequence_contract_types(self):
         fixture = json.loads((Path(__file__).parent / 'fixtures/organizer_observation_v1.json').read_text(encoding='utf-8'))
         for field in (['description'], {'toString': 'description'}, None, 123):

@@ -3,7 +3,7 @@ import json
 import time
 from urllib.parse import urlsplit
 
-from common.organizer_contract import CONTACT_FIELDS, digest, key, validate_plan
+from common.organizer_contract import CONTACT_FIELDS, digest, key, timestamp, validate_plan
 from common.organizer_source import Fetcher, SourceFailure, extract_page
 from common.organizer_proposals import extract_profile_proposals
 
@@ -57,12 +57,14 @@ def refresh(store, *, limit=10, sport=None, source=None, organizer=None, dry_run
                 validate_plan(plan)  # permissions can be revoked after backfill
                 facts = {}
                 profile_proposals = []
+                checked_times = []
                 for page in plan['pages']:
                     url, body = fetcher.page(page['url'], {p['url'] for p in plan['pages']}, byte_limit=page.get('byte_limit', 1_000_000))
+                    checked = store.cache_get(url)
+                    if checked is None:
+                        raise SourceFailure('Observations require retained source check evidence')
+                    checked_times.append(checked['checked_at'])
                     if page.get('review_rules'):
-                        checked = store.cache_get(url)
-                        if checked is None:
-                            raise SourceFailure('Review proposals require retained source check evidence')
                         review_key = digest(dict(engine=2, kind='profile_review', url=url, body_digest=digest(body.replace('\r\n', '\n')),
                             recipe=plan['recipe_version'], rules=page['review_rules'], hosts=plan['official_hosts'],
                             public_contacts=plan['permission'].get('public_contacts') is True))
@@ -110,7 +112,10 @@ def refresh(store, *, limit=10, sport=None, source=None, organizer=None, dry_run
                     changed = row['digest'] != digest(eligible)
                     report['changed'] += int(changed)
                     if not dry_run:
-                        store.observed(plan, eligible, force=force_observation)
+                        # A shared in-run cache read predating a new automation
+                        # epoch must not acquire the later assembly time. Keep
+                        # the earliest actual check for a multi-page observation.
+                        store.observed(plan, eligible, force=force_observation,observed_at=min(checked_times,key=timestamp))
                 elif not dry_run:
                     store.checked_without_delivery(plan)
             except (ValueError, SourceFailure, OSError, RuntimeError) as exc:

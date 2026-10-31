@@ -101,6 +101,10 @@ Shared schema installation and hosted rollout remain with the integration owner.
 `--force-observation` can generate a new sequence after a fresh permitted read
 despite an unchanged digest and prior protected receipts. It is not an overwrite
 permission and the receiver still checks freshness, authority and source time.
+The envelope retains actual page-cache check time, using the earliest contributing
+check for a multi-page observation. Reusing a shared in-run page must not give it
+a later extraction/assembly timestamp after an owner reenables automation. Such
+an older read leaves the fresh-fetch request pending for a subsequent check.
 
 Dedicated authenticated GET `/api/acquisition/organizers` exposes only outstanding
 mapped field keys/server epochs, with keyset pagination. `poll` stores per-target

@@ -52,6 +52,8 @@ class OrganizerStore:
         columns = {row[1] for row in self.db.execute('PRAGMA table_info(organizer_refresh_requests)')}
         if 'attempted_sequence' not in columns:
             self.db.execute('ALTER TABLE organizer_refresh_requests ADD COLUMN attempted_sequence INTEGER')
+        if 'entry_requests' not in columns:
+            self.db.execute("ALTER TABLE organizer_refresh_requests ADD COLUMN entry_requests TEXT NOT NULL DEFAULT '[]'")
         self.db.commit()
 
     def close(self):
@@ -156,10 +158,11 @@ class OrganizerStore:
     def checked_without_delivery(self, plan):
         with self.db:
             self.db.execute('UPDATE organizer_work SET checked_at=?,next_check=?,failures=0,error=NULL WHERE identity=?',
-                            (utcnow(), time.time() + 86400, key(plan)))
+                            (utcnow(), time.time() + plan.get('refresh_seconds',365 * 86400), key(plan)))
 
-    def observed(self, plan, facts, *, force=False):
-        identity, now = key(plan), utcnow()
+    def observed(self, plan, facts, *, force=False, observed_at=None):
+        identity, now = key(plan), observed_at or utcnow()
+        timestamp(now)
         self.db.execute('BEGIN IMMEDIATE')
         try:
             row = self.db.execute('SELECT * FROM organizer_work WHERE identity=?', (identity,)).fetchone()
@@ -178,7 +181,7 @@ class OrganizerStore:
                 sequence, item = row['sequence'], None
             self.db.execute('''UPDATE organizer_work SET checked_at=?,changed_at=CASE WHEN ? THEN ? ELSE changed_at END,
                 sequence=?,digest=?,next_check=?,failures=0,error=NULL WHERE identity=?''',
-                (now, changed, now, sequence, digest(facts), time.time() + plan.get('refresh_seconds', 86400), identity))
+                (now, changed, now, sequence, digest(facts), time.time() + plan.get('refresh_seconds', 365 * 86400), identity))
             self.db.commit()
             return item
         except BaseException:
@@ -211,10 +214,24 @@ class OrganizerStore:
     def receipt(self, row, receipt):
         item = json.loads(row['envelope'])
         validate_receipt(item, receipt)
+        requests={request['field_key']:request for request in self.db.execute('SELECT * FROM organizer_refresh_requests WHERE identity=?',(row['identity'],))}
+        for field,result in receipt['fields'].items():
+            if (field in requests and json.loads(requests[field]['entry_requests']) and result['outcome'] in ('applied','unchanged')
+                    and not isinstance(result.get('entries'),dict)):
+                raise ValueError('Receipt does not prove pending entry outcomes')
         with self.db:
             self.db.execute("UPDATE organizer_outbox SET status='received',receipt=?,attempts=attempts+1,error=NULL WHERE identity=? AND sequence=?",
                             (canonical(receipt), row['identity'], row['sequence']))
             for field, result in receipt['fields'].items():
+                pending=json.loads(requests[field]['entry_requests']) if field in requests else []
+                if pending:
+                    observed=timestamp(item['observed_at'])
+                    outcomes=result.get('entries',{})
+                    remaining=[entry for entry in pending if not (outcomes.get(entry['entry_key'],{}).get('outcome') in ('applied','unchanged') and observed>=timestamp(entry['requested_at']))]
+                    if remaining:
+                        self.db.execute('UPDATE organizer_refresh_requests SET entry_requests=? WHERE identity=? AND field_key=?',
+                                        (canonical(remaining),row['identity'],field))
+                        continue
                 if result['outcome'] in ('applied', 'unchanged'):
                     self.db.execute('DELETE FROM organizer_refresh_requests WHERE identity=? AND field_key=? AND requested_epoch<=?',
                                     (row['identity'], field, timestamp(item['observed_at']).timestamp()))
@@ -232,11 +249,19 @@ class OrganizerStore:
         if request['field_key'] not in supported:
             return 'review_missing_recipe'
         with self.db:
-            old = self.db.execute('SELECT requested_epoch FROM organizer_refresh_requests WHERE identity=? AND field_key=?', (identity, request['field_key'])).fetchone()
+            old = self.db.execute('SELECT requested_epoch,entry_requests FROM organizer_refresh_requests WHERE identity=? AND field_key=?', (identity, request['field_key'])).fetchone()
             if old and old['requested_epoch'] >= when:
+                known={(entry['entry_key'],entry['requested_at']) for entry in json.loads(old['entry_requests'])}
+                added=[entry for entry in request.get('entry_requests',[]) if (entry['entry_key'],entry['requested_at']) not in known]
+                if old['requested_epoch']==when and added:
+                    combined=json.loads(old['entry_requests'])+added
+                    if len(combined)>500: raise ValueError('Entry requests exceed their bound')
+                    self.db.execute('UPDATE organizer_refresh_requests SET entry_requests=?,attempted_sequence=NULL WHERE identity=? AND field_key=?', (canonical(combined),identity,request['field_key']))
+                    self.db.execute('UPDATE organizer_work SET next_check=0 WHERE identity=?',(identity,))
+                    return 'queued'
                 return 'retained'
-            self.db.execute('INSERT OR REPLACE INTO organizer_refresh_requests(identity,field_key,requested_at,requested_epoch) VALUES (?,?,?,?)',
-                            (identity, request['field_key'], request['requested_at'], when))
+            self.db.execute('INSERT OR REPLACE INTO organizer_refresh_requests(identity,field_key,requested_at,requested_epoch,entry_requests) VALUES (?,?,?,?,?)',
+                            (identity, request['field_key'], request['requested_at'], when, canonical(request.get('entry_requests',[]))))
             self.db.execute('UPDATE organizer_work SET next_check=0 WHERE identity=?', (identity,))
         return 'queued'
 

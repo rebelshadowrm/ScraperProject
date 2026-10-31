@@ -26,6 +26,7 @@ def main(argv=None):
     parser.add_argument('--seconds', type=int, default=90)
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--force-observation', action='store_true', help='Fresh retained values get a new sequence after owner reenables automation')
+    parser.add_argument('--force-check', action='store_true', help='Bounded manual/pre-season check even when the source is not due; preserves source restrictions')
     args = parser.parse_args(argv)
     store = OrganizerStore(args.state)
     try:
@@ -51,6 +52,7 @@ def main(argv=None):
         else:
             result = refresh(store, limit=args.limit, sport=args.sport, source=args.source,
                              organizer=args.organizer, dry_run=args.dry_run,
+                             all_items=args.force_check,
                              force_observation=args.force_observation,
                              # Backfill resumes due work. It never resets successful rows.
                              request_budget=args.request_budget, byte_budget=args.byte_budget, seconds=args.seconds)

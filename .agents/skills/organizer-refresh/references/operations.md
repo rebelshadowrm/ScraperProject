@@ -23,7 +23,7 @@ contactPhone, primaryRegion, city and state. Named contacts, social lists, logos
 identity and consent are outside v1; retain them for review without delivering.
 General contacts do not assert a director role. No source removals are supported.
 
-V2 additionally permits the existing `profileDetails` authority group. Select it
+V2 additionally permits the existing `profileDetails` transport group. Select it
 explicitly with plan `observation_version:2` and delivery configuration
 `protocol:"organizer_observation.v2"`; that configuration also handles retained
 v1 observations. A v1 configuration will leave v2 deliveries disabled. Its key is
@@ -40,15 +40,28 @@ website's official account catalog, excluding sharing links/posts/groups. Source
 links in this version are actual mapped-host contact destinations labelled Contact.
 There is no guessed contact path or organization-name update in this transport.
 
-The receiver adds compatible facts while preserving omitted subgroups and every
-old entry. Conflicting phone/email/account/contact replacements require review;
-no implicit removal or conflicting merge occurs. Contact-bearing incoming or
-existing groups require both source permission and profile publication consent.
-The existing `profileDetails` mode protects this entire group, including a human
-clear. Seven scalar fields retain independent modes. Array order does not grant
-overwrite authority. Malformed legacy group data is held before normalization
-can drop it. Group controls must explain this boundary rather than promise
-independent ownership for each array position.
+The receiver preserves omitted entries and uses independent controls for each
+contact and link within existing fieldSources JSON. Stable named-contact keys
+derive from normalized names; unnamed office entries use explicit business roles;
+links use their normalized label and canonical destination. Duplicate/ambiguous
+identities require review. A changed entry becomes manual, and an accepted removal
+persists a suppression tombstone. Source observations cannot restore it. An
+authorized snapshot-guarded manual re-add restores it as manual; reenabling then
+requires a fresh observation. A whole-group action never erases tombstones.
+Legacy manual group defaults remain conservative for entries not explicitly
+reenabled. Seven scalar fields retain independent modes. Array order grants no
+authority. Malformed legacy data is held rather than silently normalized away.
+The receiver also rejects a removed contact method proposed as an organization
+email/phone scalar. Public projections must apply the same suppression rule to
+inherited/legacy fallbacks, with authority metadata kept internal. A separate
+retained contact explicitly sharing an office method remains independent.
+
+Ordinary explicit official business contacts use the source's public-contact
+setting; default false profile consent alone does not block them. Durable explicit
+owner opt-outs and unresolved historical human opt-out markers remain protected.
+Contact destinations and social links do not inherit contact publication holds.
+Failed contact recipes omit that subgroup while successful links/social/scalars
+continue. Source permission switches are never changed by this workflow.
 
 Candidates are sorted by canonical field key. `content_digest` is SHA-256 of the
 normalized value's canonical UTF-8 JSON; `evidence_ref` is `sha256:<digest>` tied
@@ -74,8 +87,9 @@ the receiver still rejects stale or manually protected fields. An explicit
 `permission.fetch:false` inventory update is retained as an opt-out, never fetched.
 
 The receiver locks the organization and checks existing `fieldSources` at commit.
-Human modes, including blanks, win. Unknown provenance, value/provenance mismatch
-and missing profile-contact permission require review. Source mappings and
+Human modes, including blanks, win. Nonempty unknown legacy provenance,
+value/provenance mismatch and source contact restrictions require review. Empty
+legacy fields without a human marker can populate automatically. Source mappings and
 allowed fields/hosts are server-managed, never collector authority. Latest
 candidates remain in observation receipts separately from effective values.
 Returning a field to automatic mode must preserve its current value, set a
@@ -101,6 +115,15 @@ epoch forces one fresh observation; its attempted sequence survives restarts.
 Protected/review requests remain pending without sending unchanged content on
 every later check. A new epoch or source-content change can produce another
 observation; `--force-observation` also retries after a fresh permitted read.
+
+GET uses `organizer_refresh_requests.v2` when requests include bounded
+`entry_requests:[{entry_key,requested_at}]`; v1 remains supported for scalar/legacy
+requests. Keys are opaque receiver-derived identities. SQLite retains entry
+epochs across restarts, including several entries sharing one field epoch.
+Receipts may include per-entry outcomes under `fields.profileDetails.entries`.
+An applied sibling does not acknowledge a protected, stale or unresolved entry.
+Missing entry proof for pending work stays retryable. Deploy compatible collector
+and receiver checkpoints together; no shared activation is implied here.
 
 # Source plans
 
@@ -138,6 +161,13 @@ checks precede reuse. Content or rule changes miss the cache; failed extraction
 never becomes a successful cached empty result. Source hostnames must use their
 canonical ASCII/Punycode form without a trailing DNS dot, preserving source gates.
 
+A page may set `byte_limit` from1 byte to8MB, within the run's total byte,
+request and timeout bounds. Prefer smaller official About/Contact pages. The
+1MB default is an application bound, not a BeautifulSoup limit. Actual challenge
+pages remain blocked; a normal site's CAPTCHA asset URL alone is not a challenge.
+Description rules may select one to three source `text_sentences`; missing source
+context still holds the field. This is deterministic extraction, not a daily LLM.
+
 # Commands
 
 Optional page `review_rules` run after the same permitted source check. Supported
@@ -150,7 +180,8 @@ within-card field selectors; they never scan player rosters. See
 V1 retains these only as review proposals. V2 converts reviewed contact/social
 proposals into its group, subject to contact permission; organization names stay
 identity-review items. Use separate source plans for different group evidence
-pages. A failed planned group recipe holds the group while scalar work continues.
+pages. A failed subgroup recipe holds that subgroup while other successful
+subgroups and scalar work continue without clearing omitted values.
 Proposals and holds persist separately from actionable observations/receipts;
 source failure never erases the last valid proposal. Dry-run previews do not
 persist proposals. `proposals` reads retained evidence without fetching/sending;
@@ -171,7 +202,18 @@ python scripts/organizer_refresh.py poll --state Delivery/organizers/organizers.
 python scripts/organizer_refresh.py retry --state Delivery/organizers/organizers.sqlite3 --delivery-config Delivery/organizers/delivery.json --limit 10 --dry-run
 python scripts/organizer_refresh.py diagnostics --state Delivery/organizers/organizers.sqlite3
 python scripts/organizer_refresh.py proposals --state Delivery/organizers/organizers.sqlite3 --sport softball --organizer <stable-uuid> --limit 20 --report Delivery/organizers/proposals.json
+python scripts/organizer_inventory.py --snapshot Delivery/organizers/current-inventory.json --report Delivery/organizers/inventory-audit.json --second-pass
+python scripts/organizer_discover.py --inventory Delivery/organizers/inventory-audit.json --selection Delivery/organizers/cohort.json --state Delivery/organizers/discovery.sqlite3 --report Delivery/organizers/discovery-report.json --limit 12 --request-budget 72 --byte-budget 48000000 --seconds 300
+python scripts/organizer_refresh.py refresh --state Delivery/organizers/organizers.sqlite3 --sport baseball --limit 10 --force-check --dry-run
 ```
+
+Default successful-check eligibility is annual, independent of per-field
+automation authority. `--force-check` performs a bounded manual/pre-season check
+even when the selected source is not due; it does not bypass access rules or
+send delivery. Explicit plan `refresh_seconds` configures another source interval.
+No recurring task is registered or enabled. `observed_at` supplied to the library
+for a saved-source replay preserves the original check time, never recipe-authoring
+or delivery time.
 
 Backfill uses the same due queue and resumes at durable checkpoints; repeat it
 until the initial inventory has been checked. Failures stay due after backoff.

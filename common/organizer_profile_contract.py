@@ -68,6 +68,6 @@ def group_from_proposals(proposals, public_contacts=False):
             group.setdefault('socialLinks', []).extend(item['value'])
         elif kind == 'contacts' and public_contacts:
             group.setdefault('contacts', []).extend(item['value'])
-        elif kind == 'contact_url' and public_contacts:
+        elif kind == 'contact_url':
             group.setdefault('sourceLinks', []).append(dict(label='Contact', url=item['value']))
     return normalize_profile_group(group) if group else None

@@ -3,6 +3,7 @@
 Produces source-backed candidates/recipes, never publication or authority grants.
 Routine refresh executes reviewed recipes, not this discovery pass.
 """
+import json
 import re
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
@@ -88,6 +89,10 @@ def page_candidates(url, body):
                               kind='official_account_link', recipe_id='official-discovery-1'))
         if re.search(r'\b(about|mission|contact|staff|directors?|leadership|who we are|our team)\b', label, re.I) and not social:
             links.append(dict(url=target, label=label, source_url=url, selector=css_path(node)))
+            if re.search(r'\bcontact\b',label,re.I) and urlsplit(target).hostname.removeprefix('www.') == urlsplit(url).hostname.removeprefix('www.'):
+                facts.append(dict(field='sourceLinks',value={'label':'Contact','url':target},source_url=url,
+                                  selector='a[href='+json.dumps(raw)+']',attribute='href',evidence=label,
+                                  kind='actual_contact_link',recipe_id='official-discovery-1'))
     # Reviewed USSSA official state staff template: explicit role/name and an
     # ordinary visible phone link. Protected/obfuscated email is not decoded.
     # This does not apply to event registrants or a generic person-name match.
@@ -153,10 +158,6 @@ def discover_organization(row, fetcher, *, page_limit=3, byte_limit=3_000_000):
                 if urlsplit(link['url']).hostname not in hosts:
                     continue
                 result['discovered_links'].append(link)
-                if re.search(r'contact',link['label'],re.I):
-                    result['candidates'].append(dict(field='sourceLinks',value={'label':'Contact','url':link['url']},source_url=resolved,
-                                                    selector=link['selector'],attribute='href',evidence=link['label'],
-                                                    kind='actual_contact_link',recipe_id='official-discovery-1'))
                 if link['url'] not in seen and len(queue) < 8:
                     queue.append(link['url'])
         except (SourceFailure, ValueError) as error:

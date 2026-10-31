@@ -183,18 +183,30 @@ def poll_refresh_requests(store, config, *, limit=10, max_pages=3, dry_run=True,
                                 if len(body) > 128000 or time.monotonic() >= deadline:
                                     raise ValueError('Refresh request response exceeds budget')
                             result = json.loads(bytes(body))
-                        if (not isinstance(result, dict) or result.get('protocol') != 'organizer_refresh_requests.v1' or result.get('destination') != destination
+                        if (not isinstance(result, dict) or result.get('protocol') not in ('organizer_refresh_requests.v1','organizer_refresh_requests.v2') or result.get('destination') != destination
                                 or result.get('sport_key') != target['sport_key'] or not isinstance(result.get('requests'), list)
                                 or len(result['requests']) > limit):
                             raise ValueError('Refresh request scope/response mismatch')
                         for request in result['requests']:
-                            if (not isinstance(request, dict) or set(request) != {'organizer_id', 'source_id', 'field_key', 'requested_at'}
-                                    or any(not isinstance(v, str) for v in request.values())
+                            if (not isinstance(request, dict) or set(request) - {'organizer_id','source_id','field_key','requested_at','entry_requests'}
+                                    or not {'organizer_id','source_id','field_key','requested_at'} <= set(request)
+                                    or any(not isinstance(request[field], str) for field in ('organizer_id','source_id','field_key','requested_at'))
                                     or request['field_key'] not in {*FIELD_LIMITS, 'profileDetails'} or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', request['source_id'])):
                                 raise ValueError('Invalid refresh request identity/field')
                             if not ORGANIZER_ID.fullmatch(request['organizer_id']):
                                 raise ValueError('Invalid organizer request identity')
                             timestamp(request['requested_at'])
+                            entries=request.get('entry_requests',[])
+                            if (not isinstance(entries,list) or len(entries)>500 or entries and (request['field_key']!='profileDetails' or result['protocol']!='organizer_refresh_requests.v2')):
+                                raise ValueError('Invalid bounded entry refresh requests')
+                            seen_entries=set()
+                            for entry in entries:
+                                if (not isinstance(entry,dict) or set(entry)!={'entry_key','requested_at'}
+                                        or not isinstance(entry['entry_key'],str) or not isinstance(entry['requested_at'],str) or not 1<=len(entry['entry_key'])<=7000 or entry['entry_key'] in seen_entries):
+                                    raise ValueError('Invalid entry refresh identity')
+                                seen_entries.add(entry['entry_key'])
+                                if timestamp(entry['requested_at'])>timestamp(request['requested_at']):
+                                    raise ValueError('Entry refresh epoch exceeds its field request')
                         next_cursor = result.get('next_cursor')
                         if next_cursor is not None and (not isinstance(next_cursor, str) or not 1 <= len(next_cursor) <= 400 or next_cursor == cursor):
                             raise ValueError('Invalid/repeated refresh request cursor')

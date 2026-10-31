@@ -37,6 +37,17 @@ class AboutRecipeTests(unittest.TestCase):
         fact = extract_page(configured['pages'][0], '<html><main><p>Program summary</p><a class="phone" href="tel:555-555-0100">Call</a></main></html>', 'context-1')
         self.assertEqual(fact['description']['value'], 'Program summary')
 
+    def test_geography_literal_must_remain_in_source_and_supported_field(self):
+        configured=plan()
+        configured['pages'][0]['rules']={'primaryRegion':dict(selector='title',extract_literal='Texas')}
+        validate_plan(configured)
+        page=configured['pages'][0]
+        self.assertEqual(extract_page(page,'<html><title>Our Texas organization</title></html>','region-1')['primaryRegion']['value'],'Texas')
+        for title in ('Our New Mexico organization','Our Texastown organization'):
+            with self.assertRaises(SourceFailure): extract_page(page,'<html><title>'+title+'</title></html>','region-1')
+        configured['pages'][0]['rules']={'description':dict(selector='p',extract_literal='Invented About')}
+        with self.assertRaises(ValueError): validate_plan(configured)
+
 
 if __name__ == '__main__':
     unittest.main()

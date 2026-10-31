@@ -64,6 +64,11 @@ class InventoryDiscoveryTests(unittest.TestCase):
         self.assertNotIn('minor@example.test',[fact['value'] for fact in facts])
         self.assertFalse(any(fact['field']=='contacts' for fact in facts))
         self.assertEqual(links[0]['url'],'https://official.example.test/office')
+        self.assertEqual([fact['value'] for fact in facts if fact['field']=='sourceLinks'],[dict(label='Contact',url='https://official.example.test/office')])
+
+    def test_contact_destination_requires_an_actual_official_link(self):
+        facts,_=page_candidates('https://official.example.test/', '<a href="https://outsider.example.test/form">Contact</a><p>Contact our office</p><a href="https://www.official.example.test/office">Contact us</a>')
+        self.assertEqual([fact['value'] for fact in facts if fact['field']=='sourceLinks'],[dict(label='Contact',url='https://www.official.example.test/office')])
 
     def test_provider_switch_is_checked_before_discovery_network(self):
         row=dict(organizer_id='existing',sport='baseball',name='Restricted',canonical_url='https://playncs.com/')

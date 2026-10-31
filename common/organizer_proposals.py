@@ -78,8 +78,9 @@ def _link(raw, source, hosts=None):
 def extract_profile_proposals(plan, page, body, observed_at):
     """Return individually inspectable candidates and extraction holds.
 
-    No missing subgroup or failed recipe becomes an empty replacement. Public
-    contact consent is a review hold, never inferred from the page being public.
+    No missing subgroup or failed recipe becomes an empty replacement. Contact
+    extraction still requires the explicit source permission; owner opt-outs and
+    entry authority are checked transactionally by the receiving server.
     observed_at must be the source check time, not offline replay time.
     """
     rules = page.get('review_rules', {})
@@ -144,13 +145,13 @@ def extract_profile_proposals(plan, page, body, observed_at):
             if any(term.casefold() not in context for term in rule.get('required_text', [])):
                 raise ValueError('Required source context is missing')
             status = 'review_identity' if kind == 'organization_name' else 'review_transport'
-            if kind in ('contacts', 'contact_url') and plan['permission'].get('public_contacts') is not True:
+            if kind == 'contacts' and plan['permission'].get('public_contacts') is not True:
                 status = 'held_contact_permission'
             evidence = sorted({digest(item): item for item in evidence}.values(), key=digest)
             material = dict(kind=kind, value=value, source_url=page['url'], recipe_id=plan['recipe_version'],
                 content_digest=digest(value), evidence=evidence)
             proposals.append(dict(material, proposal_id=digest(material), observed_at=observed_at, status=status,
-                authority_boundary='profileDetails_group' if kind != 'organization_name' else 'canonical_identity_review'))
+                authority_boundary='profileDetails_entries' if kind != 'organization_name' else 'canonical_identity_review'))
         except (ValueError, TypeError, SyntaxError) as exc:
             holds.append(dict(kind=kind, source_url=page['url'], recipe_id=plan['recipe_version'],
                 observed_at=observed_at, reason=str(exc), action='retain_last_known_no_empty_proposal'))

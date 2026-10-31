@@ -100,8 +100,11 @@ class V2Tests(unittest.TestCase):
                     fetcher = Fetcher(store, request=request); fetcher.domain_delay = 0
                     report = refresh(store, dry_run=False, fetcher=fetcher)
                     item = json.loads(store.pending()[0]['envelope'])
-                    self.assertEqual([fact['field_key'] for fact in item['field_candidates']], ['description'])
-                    self.assertTrue(report['proposal_holds'] if failed_recipe else any(row['field'] == 'profileDetails' and row['proposed_action'] == 'review_contact_permission' for row in report['preview']))
+                    self.assertEqual([fact['field_key'] for fact in item['field_candidates']], ['description','profileDetails'])
+                    group=next(fact['value'] for fact in item['field_candidates'] if fact['field_key']=='profileDetails')
+                    self.assertNotIn('contacts',group)
+                    self.assertTrue(group.get('sourceLinks'))
+                    if failed_recipe: self.assertTrue(report['proposal_holds'])
                     self.assertEqual(p['current']['profileDetails'], group_fixture())
                 finally:
                     store.close()

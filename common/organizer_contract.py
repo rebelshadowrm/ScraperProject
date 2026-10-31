@@ -117,6 +117,9 @@ def validate_plan(plan, *, allow_disabled=False):
             if 'text_sentences' in rule and (field != 'description' or rule.get('attribute') is not None
                     or type(rule['text_sentences']) is not int or not 1 <= rule['text_sentences'] <= 3):
                 raise ValueError('Only one to three source description sentences may be selected')
+            if 'extract_literal' in rule and (field not in ('primaryRegion','city','state') or not isinstance(rule['extract_literal'],str)
+                    or not rule['extract_literal'].strip() or len(rule['extract_literal'])>FIELD_LIMITS[field]):
+                raise ValueError('Literal location extraction needs a supported bounded source value')
             required_text = rule.get('required_text', [])
             if (not isinstance(required_text, list) or len(required_text) > 8
                     or any(not isinstance(term, str) or not term.strip() or len(term) > 120 for term in required_text)):
@@ -206,4 +209,9 @@ def validate_receipt(item, receipt):
         raise ValueError('Receipt must account for every proposed field')
     if any(v.get('outcome') not in OUTCOMES or not v.get('reason') for v in results.values()):
         raise ValueError('Receipt requires supported outcomes and reasons')
+    for result in results.values():
+        entries=result.get('entries',{})
+        if not isinstance(entries,dict) or len(entries)>500 or any(not isinstance(k,str) or not 1<=len(k)<=7000
+                or not isinstance(v,dict) or v.get('outcome') not in OUTCOMES or not isinstance(v.get('reason'),str) or not v['reason'] for k,v in entries.items()):
+            raise ValueError('Receipt entry outcomes require bounded identities, supported outcomes and reasons')
     return receipt

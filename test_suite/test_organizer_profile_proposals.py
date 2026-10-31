@@ -48,7 +48,7 @@ class ProposalTests(unittest.TestCase):
         self.assertEqual(values['contacts']['value'][0]['role'], 'Office coordinator')
         self.assertEqual(values['contacts']['value'][0]['name'], 'Pat Smith')
         self.assertEqual(values['contact_url']['value'], 'https://official.example.test/help/contact?team=softball')
-        self.assertEqual(values['contact_url']['status'], 'held_contact_permission')
+        self.assertEqual(values['contact_url']['status'], 'review_transport')
         self.assertNotIn('Minor Player', str(result))
         self.assertNotIn('Tournament director', str(result))
         self.assertTrue(all(item['observed_at'] == self.checked for item in values.values()))

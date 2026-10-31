@@ -237,7 +237,14 @@ def extract_page(page, body, recipe):
             missing.append(field)
             continue
         try:
-            value = validate_value(field, values[0])
+            value = values[0]
+            if 'extract_literal' in rule:
+                literal=rule['extract_literal']
+                if not re.search(r'(?<!\w)'+re.escape(literal)+r'(?!\w)',value,flags=0 if len(literal)<=2 else re.I):
+                    missing.append(field)
+                    continue
+                value=literal
+            value = validate_value(field, value)
         except ValueError:
             missing.append(field)
             continue

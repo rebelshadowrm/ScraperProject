@@ -12,11 +12,7 @@ def contact_bearing(plan, field, value):
     if field in CONTACT_FIELDS:
         return True
     if field == 'profileDetails':
-        current = plan['current'].get(field) or {}
-        if not isinstance(current, dict):
-            return True
-        return bool(value.get('contacts') or value.get('sourceLinks') or current.get('contacts')
-                    or isinstance(current.get('sourceLinks'), list) and any(isinstance(link, dict) and link.get('label') == 'Contact' for link in current['sourceLinks']))
+        return bool(value.get('contacts'))
     return False
 
 
@@ -67,7 +63,7 @@ def refresh(store, *, limit=10, sport=None, source=None, organizer=None, dry_run
                         checked = store.cache_get(url)
                         if checked is None:
                             raise SourceFailure('Review proposals require retained source check evidence')
-                        review_key = digest(dict(engine=1, kind='profile_review', url=url, body_digest=digest(body.replace('\r\n', '\n')),
+                        review_key = digest(dict(engine=2, kind='profile_review', url=url, body_digest=digest(body.replace('\r\n', '\n')),
                             recipe=plan['recipe_version'], rules=page['review_rules'], hosts=plan['official_hosts'],
                             public_contacts=plan['permission'].get('public_contacts') is True))
                         reviewed = store.extracted_get(review_key)
@@ -85,8 +81,7 @@ def refresh(store, *, limit=10, sport=None, source=None, organizer=None, dry_run
                         report['proposal_holds'].extend(dict(identity=key(plan), **item) for item in reviewed['holds'])
                         if not dry_run:
                             store.retain_proposals(plan, reviewed['proposals'], reviewed['holds'])
-                        if (plan.get('observation_version', 1) == 2 and plan['recipe_status'] == 'verified'
-                                and not any(item['kind'] != 'organization_name' for item in reviewed['holds'])):
+                        if plan.get('observation_version', 1) == 2 and plan['recipe_status'] == 'verified':
                             from common.organizer_profile_contract import group_from_proposals
                             group = group_from_proposals(reviewed['proposals'], plan['permission'].get('public_contacts') is True)
                             if group:

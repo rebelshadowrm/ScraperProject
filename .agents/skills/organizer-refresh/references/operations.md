@@ -212,6 +212,9 @@ within-card field selectors; they never scan player rosters. See
 Explicit name/role selectors may use `direct_text:true` when a nested element
 contains a separate job label. A phone text selector may strip the literal
 `Phone:` prefix; missing/mismatched labels still hold that contact subgroup.
+For a card's own role text, `selector:':scope'` with `direct_text:true` excludes
+nested name/email/phone labels. A name text rule may use `strip_suffix:':'` for
+an explicitly labelled name; the exact suffix is required, never inferred.
 V1 retains these only as review proposals. V2 converts reviewed contact/social
 proposals into its group, subject to contact permission; organization names stay
 identity-review items. Use separate source plans for different group evidence

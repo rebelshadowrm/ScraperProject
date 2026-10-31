@@ -24,6 +24,25 @@ HTML = '''<html><h1>Fixture Association</h1><main>
 
 
 class ProposalTests(unittest.TestCase):
+    def test_explicit_name_label_suffix_is_required_and_does_not_infer_a_name(self):
+        self.page['review_rules']['contacts']['fields']['name']['strip_suffix']=':'
+        html=HTML.replace('Pat Smith</b>','Pat Smith:</b>')
+        contact=next(p for p in self.extract(html)['proposals'] if p['kind']=='contacts')['value'][0]
+        self.assertEqual(contact['name'],'Pat Smith')
+        self.assertTrue(any(h['kind']=='contacts' for h in self.extract()['holds']))
+        self.assertTrue(any(p['kind']=='social_links' for p in self.extract()['proposals']))
+        for suffix in (';',True,'CEO'):
+            self.page['review_rules']['contacts']['fields']['name']['strip_suffix']=suffix
+            with self.assertRaises(ValueError):validate_review_rules(self.page['review_rules'])
+
+    def test_card_direct_role_text_excludes_name_email_and_phone_descendants(self):
+        self.page['review_rules']['contacts']['fields']['role']=dict(selector=':scope',direct_text=True)
+        html=HTML.replace('<i>Office coordinator</i>',' Office coordinator <i>Email:</i>')
+        contact=next(p for p in self.extract(html)['proposals'] if p['kind']=='contacts')['value'][0]
+        self.assertEqual((contact['name'],contact['role']),('Pat Smith','Office coordinator'))
+        self.assertNotIn('office@example.test',contact['role'])
+        self.assertTrue(any(h['kind']=='contacts' for h in self.extract(html.replace(' Office coordinator ',''))['holds']))
+
     def test_explicit_text_phone_prefix_keeps_named_role_and_missing_phone_held(self):
         self.page['review_rules']['contacts']['fields']['phone']=dict(selector='p.phone',strip_prefix='Phone:')
         html=HTML.replace('<a class="phone" href="tel:555-555-0100">Call</a>','<p class="phone">Phone: 555-555-0100</p>')

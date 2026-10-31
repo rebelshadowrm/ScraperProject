@@ -30,7 +30,7 @@ def validate_review_rules(rules):
             if not isinstance(fields, dict) or not fields or not set(fields) <= {'name', 'role', 'email', 'phone'}:
                 raise ValueError('Unsupported business-contact card fields')
             for field, spec in fields.items():
-                if not isinstance(spec, dict) or not set(spec) <= {'selector', 'attribute', 'strip_prefix', 'direct_text'}:
+                if not isinstance(spec, dict) or not set(spec) <= {'selector', 'attribute', 'strip_prefix', 'strip_suffix', 'direct_text'}:
                     raise ValueError('Invalid contact field recipe')
                 if not isinstance(spec.get('selector'), str) or not 1 <= len(spec['selector']) <= 300:
                     raise ValueError('Contact fields need bounded selectors within each card')
@@ -41,6 +41,8 @@ def validate_review_rules(rules):
                     raise ValueError('Unsupported business-contact prefix')
                 if 'direct_text' in spec and (type(spec['direct_text']) is not bool or field not in ('name','role') or spec.get('attribute')):
                     raise ValueError('Direct text is only supported for explicit contact names/roles')
+                if 'strip_suffix' in spec and (field != 'name' or spec['strip_suffix'] != ':' or spec.get('attribute')):
+                    raise ValueError('Only an explicit contact-name colon suffix is supported')
         terms = rule.get('required_text', [])
         if not isinstance(terms, list) or len(terms) > 8 or any(not isinstance(term, str) or not term.strip() or len(term) > 120 for term in terms):
             raise ValueError('Review context must use bounded literal terms')
@@ -56,13 +58,18 @@ def _text(node, spec):
     if prefix:
         raw = raw[len(prefix):]
     result = ' '.join(raw.split())
+    suffix = spec.get('strip_suffix')
+    if suffix:
+        if not result.endswith(suffix):
+            raise ValueError('Source field does not match its recipe')
+        result = result[:-len(suffix)].rstrip()
     if not result:
         raise ValueError('Source field is empty')
     return result
 
 
 def _single(root, spec):
-    nodes = root.select(spec['selector'])
+    nodes = [root] if spec['selector'] == ':scope' else root.select(spec['selector'])
     if not nodes or len(nodes) > 20:
         raise ValueError('Missing or unbounded source selector')
     values = sorted({_text(node, spec) for node in nodes})

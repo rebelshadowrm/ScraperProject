@@ -15,6 +15,14 @@ class InventoryDiscoveryTests(unittest.TestCase):
         self.assertTrue(blocked_html('<html><title>Just a moment</title><body>Verify you are human</body></html>'))
         self.assertTrue(blocked_html('<html><script src="/cf-chl-challenge"></script></html>'))
         self.assertFalse(blocked_html('<html><script src="recaptcha.js"></script><body><main>Official program information</main></body></html>'))
+
+    def test_official_state_staff_card_requires_explicit_name_role_and_visible_method(self):
+        html='<html><li class="swiper-slide"><span class="description">State Director</span><span class="name">Pat Example</span><a href="tel:5555550100">Call</a></li><li class="swiper-slide"><span class="name">Unnamed role</span><a href="tel:5555550200">Call</a></li></html>'
+        facts,_=page_candidates('https://lafastpitch.usssa.com/contact-us/',html)
+        contacts=[fact['value'] for fact in facts if fact['field']=='contacts']
+        self.assertEqual(contacts,[dict(name='Pat Example',role='State Director',phone='5555550100',sourceUrl='https://lafastpitch.usssa.com/contact-us/')])
+        other,_=page_candidates('https://unrelated.example.test/contact-us/',html)
+        self.assertFalse(any(fact['field']=='contacts' for fact in other))
     def snapshot(self):
         row = dict(id='00000000-0000-4000-8000-000000000001', name='Real operator', sport='softball',
                    canonical_website_url='https://official.example.test/', description='', primary_region='IL',

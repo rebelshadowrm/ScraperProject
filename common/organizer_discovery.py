@@ -36,6 +36,17 @@ def page_candidates(url, body):
     if about_page:
         paragraphs = [node for node in soup.select('p, td, div, section') if not node.find(['p','div','td','section'])
                       and not node.find_parent(['nav','header','footer'])]
+        # Older About pages split a mission sentence across nested DIVs. Keep
+        # the nearest bounded enclosing paragraph, not a whole page/nav block.
+        for text_node in soup.find_all(string=re.compile(r'\bmission\b',re.I)):
+            node=text_node.parent
+            while node and node.name in ('span','strong','b','div','p','section'):
+                text=' '.join(node.get_text(' ',strip=True).split())
+                if 60 <= len(text) <= 1200 and not node.find_parent(['nav','header','footer']):
+                    paragraphs.append(node)
+                    break
+                if len(text)>1200: break
+                node=node.parent
     for node in paragraphs:
         text = ' '.join(node.get_text(' ', strip=True).split())
         transform = {}
@@ -77,7 +88,29 @@ def page_candidates(url, body):
                               kind='official_account_link', recipe_id='official-discovery-1'))
         if re.search(r'\b(about|mission|contact|staff|directors?|leadership|who we are|our team)\b', label, re.I) and not social:
             links.append(dict(url=target, label=label, source_url=url, selector=css_path(node)))
-    # Names/director roles require separately reviewed bounded staff-card recipes.
+    # Reviewed USSSA official state staff template: explicit role/name and an
+    # ordinary visible phone link. Protected/obfuscated email is not decoded.
+    # This does not apply to event registrants or a generic person-name match.
+    host = urlsplit(url).hostname or ''
+    if host.endswith('.usssa.com') and re.search(r'/contact',url,re.I):
+        selector = 'li.swiper-slide:has(a[href^="tel:"])'
+        for card in soup.select(selector)[:20]:
+            name_node,role_node = card.select_one('.name'),card.select_one('.description')
+            phone_node=card.select_one('a[href^="tel:"]')
+            if not name_node or not role_node or not phone_node:
+                continue
+            name=' '.join(name_node.get_text(' ',strip=True).split())
+            role=' '.join(role_node.get_text(' ',strip=True).split())
+            phone=phone_node['href'][4:].strip()
+            if not name or not role or len(re.sub(r'\D','',phone))<7:
+                continue
+            entry=dict(name=name,role=role,phone=phone,sourceUrl=url)
+            facts.append(dict(field='contacts',value=entry,source_url=url,selector=css_path(card),
+                              evidence=' | '.join((role,name,phone)),kind='explicit_official_staff_card',recipe_id='usssa-state-staff-1',
+                              review_rule=dict(selector=selector,purpose='organization_business_contacts',fields={
+                                  'name':dict(selector='.name'),'role':dict(selector='.description'),
+                                  'phone':dict(selector='a[href^="tel:"]',attribute='href',strip_prefix='tel:')})))
+    # Other staff templates need separately reviewed bounded card recipes.
     # Bare mailto links never assert a named person or director.
     unique = {digest((fact['field'],fact['value'])):fact for fact in facts}
     return list(unique.values()), list({entry['url']:entry for entry in links}.values())

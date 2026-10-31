@@ -70,6 +70,15 @@ class InventoryDiscoveryTests(unittest.TestCase):
         facts,_=page_candidates('https://official.example.test/', '<a href="https://outsider.example.test/form">Contact</a><p>Contact our office</p><a href="https://www.official.example.test/office">Contact us</a>')
         self.assertEqual([fact['value'] for fact in facts if fact['field']=='sourceLinks'],[dict(label='Contact',url='https://www.official.example.test/office')])
 
+    def test_company_discovery_does_not_follow_editorial_or_player_staff_matches(self):
+        html='<html><a href="/news/staff-report">Staff report</a><a href="/players/example">About</a><a href="/rosters/team">Our team</a><a href="/our-team">Our team</a><a href="/contact">Contact</a></html>'
+        _,links=page_candidates('https://official.example.test/',html)
+        self.assertEqual([link['url'] for link in links],['https://official.example.test/our-team','https://official.example.test/contact'])
+        self.assertEqual(page_candidates('https://official.example.test/news/staff-report',html),([],[]))
+        report=discover_organization(dict(organizer_id='existing',sport='baseball',name='Known organization',canonical_url='https://official.example.test/players/example'),None)
+        self.assertEqual(report['pages'],[])
+        self.assertTrue(report['holds'])
+
     def test_provider_switch_is_checked_before_discovery_network(self):
         row=dict(organizer_id='existing',sport='baseball',name='Restricted',canonical_url='https://playncs.com/')
         with patch('common.softball_access.require_access',side_effect=RuntimeError('locally disabled')):

@@ -14,6 +14,13 @@ from common.organizer_profile_contract import official_social_label
 from common.organizer_source import SourceFailure
 
 
+def profile_discovery_url(url):
+    # Company staff/About pages are useful; player directories and editorial or
+    # event content are outside organizer-profile discovery, even when their
+    # link text happens to contain "staff", "team" or "about".
+    return not re.search(r'/(?:news|players?|rosters?|rankings|teams|events?|tournaments?)(?:/|$)',urlsplit(url).path,re.I)
+
+
 def css_path(node):
     pieces = []
     while node and node.name and node.name != '[document]':
@@ -28,6 +35,8 @@ def css_path(node):
 
 
 def page_candidates(url, body):
+    if not profile_discovery_url(url):
+        return [], []
     soup = BeautifulSoup(body, 'html.parser')
     for node in soup(['script','style','noscript','template']):
         node.decompose()
@@ -87,7 +96,7 @@ def page_candidates(url, body):
             facts.append(dict(field='socialLinks', value={'label':social, 'url':target}, source_url=url,
                               selector=css_path(node), attribute='href', evidence=label or target,
                               kind='official_account_link', recipe_id='official-discovery-1'))
-        if re.search(r'\b(about|mission|contact|staff|directors?|leadership|who we are|our team)\b', label, re.I) and not social:
+        if re.search(r'\b(about|mission|contact|staff|directors?|leadership|who we are|our team)\b', label, re.I) and not social and profile_discovery_url(target):
             links.append(dict(url=target, label=label, source_url=url, selector=css_path(node)))
             if re.search(r'\bcontact\b',label,re.I) and urlsplit(target).hostname.removeprefix('www.') == urlsplit(url).hostname.removeprefix('www.'):
                 facts.append(dict(field='sourceLinks',value={'label':'Contact','url':target},source_url=url,
@@ -127,6 +136,9 @@ def discover_organization(row, fetcher, *, page_limit=3, byte_limit=3_000_000):
                   original_url=url, checked_at=utcnow(), pages=[], candidates=[], discovered_links=[], holds=[])
     if not url:
         result['holds'].append('No established official URL; no name-only guess')
+        return result
+    if not profile_discovery_url(url):
+        result['holds'].append('The established URL is outside organization-profile page categories; retain the candidate without fetching it')
         return result
     try:
         parsed = public_url(url)

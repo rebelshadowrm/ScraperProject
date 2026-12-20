@@ -1,18 +1,22 @@
 # common/excel_utils.py
 
 import os
+import hashlib
+import json
+from datetime import date, datetime
+from decimal import Decimal, ROUND_HALF_UP
+from pathlib import Path
 import re
 import logging
 from typing import List, Dict, Tuple, Any
 from collections import defaultdict
 
-import pandas as pd
 from openpyxl import load_workbook
 from shutil import copyfile
 
-from common.config import TEMPLATE_PATH, TEMPLATE_SHEET
+from common.config import OUTPUT_COLUMNS, TEMPLATE_PATH, TEMPLATE_SHEET
 from common.normalize import normalize_row  # <-- NEW
-from common.storage import atomic_output
+from common.storage import atomic_output, save_json_atomic
 from functools import lru_cache
 from copy import copy
 from openpyxl.worksheet.cell_range import CellRange
@@ -64,6 +68,8 @@ def create_workbook_from_template(output_file: str) -> None:
     os.makedirs(os.path.dirname(output_file), exist_ok=True)
     with atomic_output(output_file, backup=False) as staged:
         copyfile(TEMPLATE_PATH, staged)
+        if _index_path(output_file).exists():
+            _stage_index(output_file, staged, [])
     logger.info(f"[Excel] Copied template to {output_file}")
 
 
@@ -240,6 +246,72 @@ def _preflight_log_dropdown_issues(original: Dict[str, Any], normalized: Dict[st
 # Main appender (values only; template supplies formatting/DV/table)
 # --------------------------------------------------------------------
 
+LEGACY_INDEX = "_ScraperExportIndex"
+
+
+def _index_path(path):
+    path = Path(path)
+    return path.parent / ".excel-state" / (path.name + ".json")
+
+
+def _digest(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def read_export_index(path, wb):
+    """Read old embedded identities or the sidecar for this exact workbook."""
+    if LEGACY_INDEX in wb.sheetnames:
+        return [list(row) for row in wb[LEGACY_INDEX].iter_rows(
+            min_row=2, max_col=4, values_only=True) if row[0]]
+    state = _index_path(path)
+    if not state.exists():
+        return []
+    versions = json.loads(state.read_text(encoding="utf-8"))
+    digest = _digest(path)
+    if digest not in versions:
+        raise ValueError("Workbook changed outside the exporter. Restore it before replay.")
+    return versions[digest]
+
+
+def _stage_index(path, staged, records):
+    # Stage matching identities before swapping the XLSX. Retain the prior
+    # version too, so a crash on either side of the swap is replayable.
+    state = _index_path(path)
+    versions = {}
+    if state.exists() and Path(path).exists():
+        previous = json.loads(state.read_text(encoding="utf-8"))
+        digest = _digest(path)
+        versions[digest] = previous.get(digest, [])
+    versions[_digest(staged)] = records
+    save_json_atomic(versions, state)
+
+
+def _save_export(wb, path, records):
+    with atomic_output(path) as staged:
+        wb.save(staged)
+        _stage_index(path, staged, records)
+
+
+def _set_import_value(cell, key, value):
+    if key in ("Start-date", "End-date"):
+        if value and not isinstance(value, date):
+            value = datetime.strptime(value, "%m/%d/%Y")
+        cell.value = value or None
+        cell.number_format = "mm/dd/yyyy"
+    elif key.startswith("Entry-fee."):
+        raw = "" if value is None else str(value).strip()
+        if raw and not re.fullmatch(r"\$?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?", raw):
+            raise ValueError(f"Invalid entry fee: {raw!r}")
+        amount = Decimal(raw.lstrip("$").replace(",", "")) if raw else None
+        cell.value = int(amount.to_integral_value(rounding=ROUND_HALF_UP)) if amount is not None else None
+        cell.number_format = "0"
+    elif _should_write_as_text(key):
+        cell.number_format = "@"
+        cell.value = "" if value is None else str(value)
+    else:
+        cell.value = value if value is not None else ""
+
+
 def append_rows_to_template(
     output_file: str,
     rows: List[Dict],
@@ -252,7 +324,7 @@ def append_rows_to_template(
     - Detect header row dynamically.
     - Map numbered columns (e.g., 'Age-groups.3') to repeated headers.
     - Find the first truly empty row under the header.
-    - Write VALUES ONLY (styles/data validation come from pre-formatted template rows).
+    - Write native Excel dates and whole-dollar fees, preserving template validation.
     - Normalize dropdown-constrained fields to canonical tokens before writing (NEW).
     - Force dropdown-constrained fields to be written as TEXT to avoid 3.0 vs "3" mismatches (NEW).
     - Expand the first table to include newly written rows (if a table exists).
@@ -265,12 +337,12 @@ def append_rows_to_template(
         raise ValueError("Each exported row requires a nonempty event identity.")
     wb = load_workbook(output_file, data_only=False)
     try:
-        _write_rows(wb, output_file, rows, column_order, event_keys)
+        _write_rows(wb, output_file, rows, column_order, event_keys, read_export_index(output_file, wb))
     finally:
         wb.close()
 
 
-def _write_rows(wb, output_file, rows, column_order, event_keys):
+def _write_rows(wb, output_file, rows, column_order, event_keys, records):
     if TEMPLATE_SHEET not in wb.sheetnames:
         ws = wb[wb.sheetnames[0]]
         logger.warning(
@@ -299,36 +371,32 @@ def _write_rows(wb, output_file, rows, column_order, event_keys):
 
     # 2) First truly empty row under header
     key_col = _first_resolved_column_index(column_order, exact, by_name, exact_norm, by_name_norm)
-    occupied_rows = [r for r in range(header_row_idx + 1, ws.max_row + 1)
-                     if any(ws.cell(r, c).value not in (None, "") for c in range(1, ws.max_column + 1))]
+    occupied_rows = [r for r, cells in enumerate(ws.iter_rows(min_row=header_row_idx + 1),
+                                                header_row_idx + 1)
+                     if any(cell.value not in (None, "") for cell in cells)]
     next_row = max(occupied_rows, default=header_row_idx) + 1
     column_map = {key: _resolve_template_col(key, exact, by_name, exact_norm, by_name_norm)
                   for key in column_order}
     url_col = column_map.get("Website-url")
-    index = None
+    if LEGACY_INDEX in wb.sheetnames:
+        del wb[LEGACY_INDEX]
     indexed = {}
-    index_rows = {}
     indexed_data_rows = set()
-    if event_keys is not None:
-        index = wb["_ScraperExportIndex"] if "_ScraperExportIndex" in wb.sheetnames else wb.create_sheet("_ScraperExportIndex")
-        index.sheet_state = "hidden"
-        if index.cell(1, 1).value is None:
-            for c, value in enumerate(("Event identity", "Import row", "Website URL", "Tournament name"), 1):
-                index.cell(1, c).value = value
-        for index_row in range(2, index.max_row + 1):
-            identity, data_row, previous_url = [index.cell(index_row, c).value for c in range(1, 4)]
-            if not identity:
-                continue
-            if not isinstance(data_row, int) or data_row <= header_row_idx:
-                raise ValueError("Invalid export index row; restore a valid workbook before replay.")
-            if url_col and ws.cell(data_row, url_col).value != previous_url:
-                raise ValueError("Export index disagrees with the import sheet; review edited/sorted rows before replay.")
-            previous_name = index.cell(index_row, 4).value
-            if previous_name is not None and ws.cell(data_row, key_col).value != previous_name:
-                raise ValueError("Export index disagrees with tournament names; review edited/sorted rows before replay.")
-            indexed[str(identity)] = data_row
-            index_rows[str(identity)] = index_row
-            indexed_data_rows.add(data_row)
+    for identity, data_row, previous_url, previous_name in records:
+        if not isinstance(data_row, int) or data_row <= header_row_idx:
+            raise ValueError("Invalid export index row. Restore a valid workbook before replay.")
+        if url_col and ws.cell(data_row, url_col).value != previous_url:
+            raise ValueError("Export index disagrees with the import sheet. Review rows before replay.")
+        if previous_name is not None and ws.cell(data_row, key_col).value != previous_name:
+            raise ValueError("Export index disagrees with tournament names. Review rows before replay.")
+        indexed[str(identity)] = data_row
+        indexed_data_rows.add(data_row)
+    # Convert older rows too when resuming a pre-migration workbook.
+    for data_row in occupied_rows:
+        for key, col in column_map.items():
+            if key in ("Start-date", "End-date") or key.startswith("Entry-fee."):
+                cell = ws.cell(data_row, col)
+                _set_import_value(cell, key, cell.value)
     legacy_urls = {}
     if url_col:
         for data_row in occupied_rows:
@@ -347,6 +415,10 @@ def _write_rows(wb, output_file, rows, column_order, event_keys):
     rptr = next_row
     written_rows = []
     for row_number, row in enumerate(rows):
+        row = dict(row)
+        for key in ("Start-date", "End-date"):
+            if isinstance(row.get(key), date):
+                row[key] = row[key].strftime("%m/%d/%Y")
         normed = normalize_row(row)
         _preflight_log_dropdown_issues(row, normed)
         identity = event_keys[row_number] if event_keys is not None else None
@@ -368,23 +440,11 @@ def _write_rows(wb, output_file, rows, column_order, event_keys):
             if target_row > template_bottom:
                 cell._style = copy(ws.cell(header_row_idx + 1, col_idx)._style)
 
-            # Force TEXT for dropdown-constrained fields (prevents 3.0, type coercion issues)
-            if _should_write_as_text(key):
-                cell.number_format = "@"
-                # Always write as string (including None -> "")
-                cell.value = "" if value is None else str(value)
-            else:
-                cell.value = value if value is not None else ""
+            _set_import_value(cell, key, value)
 
         written_rows.append(target_row)
         if identity:
             indexed[identity] = target_row
-            index_row = index_rows.get(identity)
-            if index_row is None:
-                index_row = index.max_row + 1
-                index_rows[identity] = index_row
-            for c, value in enumerate((identity, target_row, normed.get("Website-url", ""), normed.get(column_order[0], "")), 1):
-                index.cell(index_row, c).value = value
 
     last_written_row = max(written_rows)
     if last_written_row > template_bottom:
@@ -402,8 +462,9 @@ def _write_rows(wb, output_file, rows, column_order, event_keys):
         next(iter(ws.tables.values())).ref = f"{start_col}{header_row_idx}:{end_col}{last_written_row}"
 
     # 6) Save
-    with atomic_output(output_file) as staged:
-        wb.save(staged)
+    records = [[identity, n, ws.cell(n, url_col).value if url_col else None, ws.cell(n, key_col).value]
+               for identity, n in indexed.items()]
+    _save_export(wb, output_file, records)
     logger.info("[Excel] Appended %d rows. New bottom row: %d.", len(rows), last_written_row)
 
 # --------------------------------------------------------------------
@@ -415,7 +476,6 @@ def get_output_filename(location: str, base_folder: str = "Sheets", run_date: st
     Generate a location-specific Excel file name with the current date.
     If the location is 'Region (Org)', create Sheets/<date>/<Org>/Region_<date>.xlsx
     """
-    from datetime import datetime
     date_str = run_date or datetime.now().strftime("%Y-%m-%d")
 
     match = re.match(r'^(.*?)\s*\((.*?)\)\s*$', location.strip())
@@ -446,10 +506,9 @@ def write_snapshot(output_file, rows, column_order, event_keys):
     wb = load_workbook(TEMPLATE_PATH, data_only=False)
     try:
         if rows:
-            _write_rows(wb, output_file, rows, column_order, event_keys)
+            _write_rows(wb, output_file, rows, column_order, event_keys, [])
         else:
-            with atomic_output(output_file) as staged:
-                wb.save(staged)
+            _save_export(wb, output_file, [])
     finally:
         wb.close()
 
@@ -463,21 +522,27 @@ def consolidate_org_files(org_folder: str, org: str, date_str: str) -> str:
         logger.info(f"No Excel files found in {org_folder}. Nothing to consolidate.")
         return ""
 
-    consolidated_df = pd.DataFrame()
-    for file in xlsx_files:
-        file_path = os.path.join(org_folder, file)
+    rows = []
+    for file in sorted(xlsx_files):
+        wb = load_workbook(os.path.join(org_folder, file), read_only=True)
         try:
-            df = pd.read_excel(file_path, sheet_name=TEMPLATE_SHEET if TEMPLATE_SHEET else 0, header=1)
-            consolidated_df = pd.concat([consolidated_df, df], ignore_index=True)
-        except Exception as e:
-            logger.warning(f"Failed to read {file_path}: {e}")
+            values = wb[TEMPLATE_SHEET].iter_rows(min_row=2, values_only=True)
+            maps = _build_template_header_maps(next(values))
+            columns = [_resolve_template_col(key, *maps) for key in OUTPUT_COLUMNS]
+            if not all(columns):
+                raise ValueError(f"Incomplete import columns in {file}")
+            for row in values:
+                if any(value not in (None, "") for value in row):
+                    rows.append({key: row[col - 1] if col <= len(row) else None
+                                 for key, col in zip(OUTPUT_COLUMNS, columns)})
+        finally:
+            wb.close()
 
-    if consolidated_df.empty:
-        logger.info(f"No data consolidated from {org_folder}.")
+    if not rows:
         return ""
 
     parent_folder = os.path.dirname(org_folder)
     output_file = os.path.join(parent_folder, f"{org}_consolidation_{date_str}.xlsx")
-    consolidated_df.to_excel(output_file, sheet_name=org, index=False)
+    write_snapshot(output_file, rows, OUTPUT_COLUMNS, None)
     logger.info(f"Consolidation complete for {org}. Output: {output_file}")
     return output_file

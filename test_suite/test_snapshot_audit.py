@@ -3,7 +3,8 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
+from common.excel_utils import append_rows_to_template, write_snapshot
 from common.config import OUTPUT_COLUMNS, TEMPLATE_SHEET
 
 spec = importlib.util.spec_from_file_location('snapshot_audit', Path(__file__).resolve().parents[1] / 'scripts/audit_snapshot.py')
@@ -47,6 +48,21 @@ class SnapshotAuditTests(unittest.TestCase):
             result = module.audit(manifest, ledger)
             self.assertTrue(result['passed'], result['problems'])
             self.assertEqual(result['rows'], 1)
+
+    def test_old_index_migrates_and_both_new_export_paths_pass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            mpath, lpath, _, ledger = self.fixture(directory)
+            identity, entry = next(iter(ledger["events"].items()))
+            for export in (append_rows_to_template, write_snapshot):
+                export(entry["export_file"], [entry["event_data"]], OUTPUT_COLUMNS, [identity])
+                wb = load_workbook(entry["export_file"], read_only=True)
+                try:
+                    self.assertEqual(wb.sheetnames, [TEMPLATE_SHEET])
+                finally:
+                    wb.close()
+                result = module.audit(mpath, lpath)
+                self.assertTrue(result["passed"], result["problems"])
+                self.assertEqual(result["rows"], 1)
 
     def test_count_mismatch_and_pending_acknowledgement_fail(self):
         with tempfile.TemporaryDirectory() as directory:

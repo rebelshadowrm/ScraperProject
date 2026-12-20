@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from openpyxl import load_workbook
 from common.config import OUTPUT_COLUMNS, TEMPLATE_SHEET
-from common.excel_utils import _find_header_row, _build_template_header_maps, _resolve_template_col
+from common.excel_utils import LEGACY_INDEX, read_export_index, _find_header_row, _build_template_header_maps, _resolve_template_col
 from common.validation import validate_event_data, parse_event_date
 import scrapers.play365
 
@@ -71,6 +71,10 @@ def audit(manifest_path, ledger_path):
             continue
         workbook = load_workbook(path, read_only=True, data_only=False)
         try:
+            if LEGACY_INDEX in workbook.sheetnames and workbook[LEGACY_INDEX].sheet_state != 'hidden':
+                problems.append(f'{key}: legacy export index is visible')
+            if set(workbook.sheetnames) - {TEMPLATE_SHEET, LEGACY_INDEX}:
+                problems.append(f'{key}: unexpected worksheet')
             sheet = workbook[TEMPLATE_SHEET]
             header_row, headers, _ = _find_header_row(sheet, OUTPUT_COLUMNS, search_rows=min(10, sheet.max_row))
             maps = _build_template_header_maps(headers)
@@ -83,6 +87,9 @@ def audit(manifest_path, ledger_path):
                 if not any(value not in (None, '') for value in cells):
                     continue
                 row = {name: cells[column - 1] if column <= len(cells) else None for name, column in columns.items()}
+                for field in ("Start-date", "End-date"):
+                    if isinstance(row[field], date):
+                        row[field] = row[field].strftime("%m/%d/%Y")
                 rows[row_number] = row
                 valid, error = validate_event_data(dict(row))
                 if not valid:
@@ -94,11 +101,9 @@ def audit(manifest_path, ledger_path):
                     if manifest.get(bound) and start and comparison(start, date.fromisoformat(manifest[bound])):
                         problems.append(f'{key}: import row {row_number} exceeds {bound}')
             identities, indexed_rows = [], []
-            if '_ScraperExportIndex' in workbook.sheetnames:
-                index = workbook['_ScraperExportIndex']
-                if index.sheet_state != 'hidden':
-                    problems.append(f'{key}: export index is visible')
-                for identity, row_number, url, name in index.iter_rows(min_row=2, max_col=4, values_only=True):
+            records = read_export_index(path, workbook)
+            if records:
+                for identity, row_number, url, name in records:
                     if identity is None:
                         continue
                     identities.append(identity)

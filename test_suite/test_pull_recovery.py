@@ -1,7 +1,7 @@
 import json
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -9,7 +9,7 @@ from openpyxl import load_workbook
 
 from common import batch_runner
 from common.config import OUTPUT_COLUMNS, TEMPLATE_SHEET
-from common.excel_utils import append_rows_to_template, create_workbook_from_template
+from common.excel_utils import append_rows_to_template, consolidate_org_files, create_workbook_from_template
 from common.json_utils import default_event_entry, load_events, save_events
 from common.runner import process_location
 from common.scheduler_history import load_scheduler_history
@@ -184,6 +184,65 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(written, 1)
         self.assertTrue(metrics["interrupted"])
         self.assertEqual(len(self.rows()), 1)
+
+    def test_baseball_upload_types_and_single_sheet(self):
+        create_workbook_from_template(self.output)
+        row = payload(self.urls[0])
+        row.update({"Entry-fee.1": "630.00", "Entry-fee.2": 0, "Entry-fee.3": "299.99",
+                    "Entry-fee.4": "100.50", "Entry-fee.13": 750.0})
+        append_rows_to_template(self.output, [row], OUTPUT_COLUMNS, ["id"])
+        wb = load_workbook(self.output)
+        try:
+            self.assertEqual(wb.sheetnames, [TEMPLATE_SHEET])
+            sheet = wb.active
+            for col, day in [("B", 1), ("C", 2)]:
+                cell = sheet[col + "3"]
+                self.assertEqual(cell.value, datetime(2099, 1, day))
+                self.assertEqual(cell.number_format, "mm/dd/yyyy")
+            for col, expected in zip(range(12, 37, 2), [630, 0, 300, 101] + [None] * 8 + [750]):
+                cell = sheet.cell(3, col)
+                self.assertEqual(cell.value, expected)
+                self.assertEqual(cell.number_format, "0")
+                if expected is not None:
+                    self.assertIs(type(cell.value), int)
+            self.assertEqual(row["Entry-fee.3"], "299.99")
+        finally:
+            wb.close()
+
+    def test_consolidation_preserves_template_and_native_types(self):
+        folder = self.root / "Fixture"
+        path = folder / "Texas.xlsx"
+        create_workbook_from_template(path)
+        row = dict(payload(self.urls[0]), **{"Entry-fee.13": "630.00"})
+        append_rows_to_template(path, [row], OUTPUT_COLUMNS, ["one"])
+        output = consolidate_org_files(str(folder), "Fixture", "2098-01-01")
+        wb = load_workbook(output, read_only=True)
+        try:
+            self.assertEqual(wb.sheetnames, [TEMPLATE_SHEET])
+            self.assertEqual(wb.active["AJ2"].value, "Entry-fee")
+            self.assertEqual(wb.active["AJ3"].value, 630)
+            self.assertEqual(wb.active["B3"].number_format, "mm/dd/yyyy")
+            self.assertEqual(wb.active["C3"].value, datetime(2099, 1, 2))
+        finally:
+            wb.close()
+
+    def test_failed_workbook_swap_keeps_previous_identity_mapping(self):
+        import os
+        create_workbook_from_template(self.output)
+        original_replace = os.replace
+
+        def fail_sheet(src, dst):
+            if Path(dst) == Path(self.output):
+                raise PermissionError("locked workbook")
+            original_replace(src, dst)
+
+        rows = [payload(self.urls[0], name) for name in ("A", "B")]
+        append_rows_to_template(self.output, rows, OUTPUT_COLUMNS, ["a", "b"])
+        with patch("common.storage.os.replace", side_effect=fail_sheet):
+            with self.assertRaises(PermissionError):
+                append_rows_to_template(self.output, [payload(self.urls[0], "C")], OUTPUT_COLUMNS, ["b"])
+        append_rows_to_template(self.output, [payload(self.urls[0], "D")], OUTPUT_COLUMNS, ["b"])
+        self.assertEqual([r[0] for r in self.rows()], ["A", "D"])
 
     def test_repeated_export_updates_same_identity(self):
         create_workbook_from_template(self.output)

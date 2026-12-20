@@ -5,12 +5,13 @@ Exit 1 flags removed records or changed fields for source-backed review.
 Additions are reported separately. Only compare copies after their writers stop.
 """
 import sys
+from datetime import date
 import json
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from openpyxl import load_workbook
 from common.config import OUTPUT_COLUMNS, TEMPLATE_SHEET
-from common.excel_utils import _find_header_row, _build_template_header_maps, _resolve_template_col
+from common.excel_utils import read_export_index, _find_header_row, _build_template_header_maps, _resolve_template_col
 
 
 def rows(root):
@@ -27,16 +28,18 @@ def rows(root):
                 raise ValueError('Incomplete schema: ' + str(path))
             data = {n: [cells[c-1] if c <= len(cells) and cells[c-1] is not None else '' for c in columns]
                     for n, cells in enumerate(ws.iter_rows(min_row=header+1, values_only=True), header+1)}
-            if '_ScraperExportIndex' not in with_workbook.sheetnames:
+            records = read_export_index(path, with_workbook)
+            if not records:
                 if any(any(v != '' for v in row) for row in data.values()):
                     raise ValueError('Missing identity index: ' + str(path))
                 continue
-            for key, number, *_ in with_workbook['_ScraperExportIndex'].iter_rows(min_row=2, values_only=True):
+            for key, number, *_ in records:
                 if key is not None:
                     identity = (str(path.relative_to(root)), key)
                     if identity in result:
                         raise ValueError('Duplicate identity')
-                    result[identity] = data[number]
+                    result[identity] = [v.strftime("%m/%d/%Y") if isinstance(v, date) else v
+                                        for v in data[number]]
         finally:
             with_workbook.close()
     return result

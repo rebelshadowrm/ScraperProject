@@ -29,7 +29,7 @@ class TopGunFastpitchScraper(TopGunScraper):
 
     @staticmethod
     def require_permission():
-        """Compatibility hook: checks only the integration enable switch."""
+        """Require an enabled integration and a local permission record."""
         from common.softball_access import require_access
         return require_access('topgun_sports')
 

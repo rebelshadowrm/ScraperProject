@@ -56,7 +56,7 @@ class ExistingNationalTests(unittest.TestCase):
         guard.start()
         self.addCleanup(guard.stop)
 
-    def test_operator_config_requires_only_boolean_enable_switch(self):
+    def test_enabled_integration_still_requires_permission(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / 'provider.json'
             with patch.dict(os.environ, {'SCRAPER_PROVIDER_CONFIG': str(path),
@@ -69,13 +69,22 @@ class ExistingNationalTests(unittest.TestCase):
                     self.assertEqual(result.exception.kind, kind)
                 settings = {'enabled': True}
                 path.write_text(json.dumps({'version': 1, 'providers': {'ncs_fastpitch': settings}}))
-                self.assertTrue(require_access('ncs_fastpitch')['enabled'])
+                record = Path(temp) / 'permission.txt'
+                for value in ('', '   ', 'fixture authorization'):
+                    record.write_text(value)
+                    with patch.dict(os.environ, {'SCRAPER_NCS_FASTPITCH_PERMISSION_FILE': str(record)}):
+                        if value.strip():
+                            self.assertTrue(require_access('ncs_fastpitch')['enabled'])
+                        else:
+                            with self.assertRaises(ProviderAccessError) as result:
+                                require_access('ncs_fastpitch')
+                            self.assertEqual(result.exception.kind, 'permission_required')
                 path.write_text('invalid JSON')
                 with self.assertRaises(ProviderAccessError) as result:
                     require_access('ncs_fastpitch')
                 self.assertEqual(result.exception.kind, 'configuration_invalid')
 
-    def test_obsolete_permission_files_cannot_enable_an_integration(self):
+    def test_permission_files_cannot_enable_an_integration(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             unrelated = root / 'unrelated.json'
@@ -111,8 +120,11 @@ class ExistingNationalTests(unittest.TestCase):
             config = root / 'providers.json'
             config.write_text(json.dumps({'version': 1, 'providers': {
                 'ncs_fastpitch': {'enabled': True}, 'topgun_sports': {'enabled': True}}}))
+            record = root / 'permission.txt'
+            record.write_text('offline fixture only')
             with patch.dict(os.environ, {'SCRAPER_PROVIDER_CONFIG': str(config),
-                    'SCRAPER_NCS_FASTPITCH_PERMISSION_FILE': '', 'SCRAPER_TOPGUN_FASTPITCH_PERMISSION_FILE': ''}), \
+                    'SCRAPER_NCS_FASTPITCH_PERMISSION_FILE': str(record),
+                    'SCRAPER_TOPGUN_FASTPITCH_PERMISSION_FILE': str(record)}), \
                     source_transport(fixture_fetch):
                 result = acquire(run_dir=root / 'run1', ledger=root / 'events.json', registry=registry,
                     state_codes=['CA', 'TX'], driver_factory=lambda: driver)

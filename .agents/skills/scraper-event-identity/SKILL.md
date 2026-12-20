@@ -3,7 +3,7 @@ name: scraper-event-identity
 description: Repair ScraperProject event identity, provider collisions, seasonal refresh, and snapshot selection. Use when events disappear, merge, stay stale, or are exported under the wrong season.
 ---
 
-Locate ScraperProject from `scrapers/base_scraper.py` and `common/runner.py`; inspect the current audit and improvement tracker before editing.
+Locate ScraperProject from `scrapers/base_scraper.py` and `common/runner.py`; inspect existing identity/refresh tests and the provider implementation before editing. Local historical audits in ignored docs/internal/ are optional context.
 
 Follow provider collection, cache keys, runner keys, ledger provenance, and Excel identity together. Prefer a documented or observed stable provider ID; never invent an ID field without response evidence. Where ID is absent, choose a deterministic fallback that preserves distinct tournaments and report its limits. Keep public website URLs independently usable.
 

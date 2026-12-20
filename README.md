@@ -30,7 +30,12 @@ Offline regression checks:
 .\.venv\Scripts\python.exe -m unittest discover -s test_suite -v
 ```
 
-See [PULL_IMPROVEMENTS.md](PULL_IMPROVEMENTS.md) for project skills, completed fixes, recovery behavior, and remaining readiness checks. The original findings are in [AUDIT_FULL_PULL.md](AUDIT_FULL_PULL.md).
+Baseball workbooks contain one 56-column import sheet. Start and end dates
+use Excel date cells displayed as `mm/dd/yyyy`. Fees are numeric whole dollars,
+rounded to the nearest dollar with half dollars rounded up. Source values stay
+in the ledger. Send only the `.xlsx` files. Keep each local `.excel-state`
+directory beside its workbooks for replay, audits and snapshot comparisons.
+Older workbooks migrate their hidden index on the next write.
 
 For monitored Windows execution with native file logging, use `& scripts/run_full_pull.ps1`.
 
@@ -42,8 +47,6 @@ Verify a completed snapshot with:
 .\.venv\Scripts\python.exe scripts/audit_snapshot.py Sheets/PullRuns/<run-id>.json --report Tests/full_pull_monitor/<run-id>_audit.json
 ```
 
-See [PROVIDER_UPGRADE_VALIDATION.md](PROVIDER_UPGRADE_VALIDATION.md) for frozen parity evidence and [LIVE_FULL_PULL_RUN_REPORT.md](LIVE_FULL_PULL_RUN_REPORT.md) for live findings and release status.
-
 After a repair finishes, compare its 56 output fields with both the initial and most recent stable same-date backups:
 
 ```powershell
@@ -52,13 +55,11 @@ After a repair finishes, compare its 56 output fields with both the initial and 
 
 Removed records and changed fields return a nonzero status for source-backed review. Additions are reported separately. A source may legitimately update a field during a run; verify that change against the published page. Keep all captures and generated reports local.
 
-Multi-sport acquisition and independent delivery:
-
-- [Architecture audit](MULTISPORT_AUDIT.md) and [softball provider assessment](SOFTBALL_PROVIDERS.md).
-- [Website contract and diamond-connected handoff](WEBSITE_INTEGRATION.md).
-- [Windows daily execution and recovery](WINDOWS_DAILY.md).
-
-The legacy baseball Excel contract remains 56 columns. Website synchronization owns separate revision queues and acknowledgements in `Delivery/`; Excel processed status cannot suppress it. NCS and TopGun fastpitch adapters are implemented behind separate recorded written-permission gates. NCS rejects yearless dates. Other softball providers remain research candidates, not verified nationwide coverage.
+Website synchronization owns separate revision queues and acknowledgements in
+`Delivery/`. Excel receipts apply only to Excel. National softball coverage
+is partial. Check provider settings, permission and run manifests before use.
+See [NCS and Top Gun operations](.agents/skills/scraper-softball-fields/references/ncs-topgun-operation.md)
+and [project procedures](.agents/skills).
 
 ```powershell
 # No network or runtime-state writes; inspect the unattended daily plan.
@@ -68,7 +69,7 @@ The legacy baseball Excel contract remains 56 columns. Website synchronization o
 .\.venv\Scripts\python.exe scripts/sync_destinations.py --config delivery.local.json
 ```
 
-Copy `delivery.example.json` to ignored `delivery.local.json` for endpoint configuration; store credentials in the scheduled account's environment. Both example destinations are disabled. The existing diamond-connected ingestion endpoint needs the correlated receipt/version wrapper described in the handoff. No Windows task is installed or activated by these commands.
+Copy `delivery.example.json` to ignored `delivery.local.json` for endpoint configuration; store credentials in the scheduled account's environment. Both example destinations are disabled. No Windows task is installed or activated by these commands.
 
 Organizer profile refresh uses an independent queue and source plans. See the
 [organizer contract and operations](.agents/skills/organizer-refresh/references/operations.md)

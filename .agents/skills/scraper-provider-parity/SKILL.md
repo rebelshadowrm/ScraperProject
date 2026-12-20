@@ -11,7 +11,7 @@ Record request/navigation counts separately from rows. Require a reduction for o
 
 For correctness fixes, preserve valid-input parity and add explicit new expectations for malformed, blocked, incomplete, or disconnected inputs. A baseline's silent failure is not behavior to preserve. Document each intentional status change. Keep strict future-only dates, date-bound counters, identity, output schema, and durable pending-export recovery intact.
 
-Use `test_suite/provider_replay.py` to replay fixtures and `test_suite/test_provider_parity.py` to compare frozen outputs. Read the fixture coverage and limitations in PROVIDER_UPGRADE_VALIDATION.md before relying on a pass. Extend scenarios for each changed source layout. The existing recovery suite does not prove provider field parity.
+Use `test_suite/provider_replay.py` to replay fixtures and `test_suite/test_provider_parity.py` to compare frozen outputs. Inspect the replay scenarios and fixtures for exact covered cases before relying on a pass; historical validation reports in ignored docs/internal/ are optional local evidence. Extend scenarios for each changed source layout. The existing recovery suite does not prove provider field parity.
 
 Apply one narrow upgrade at a time, run its parity and failure tests, then run the infrastructure suite when provider-runner contracts change. For HTTP/browser substitutions, changed server filters, or season/layout defaults, require bounded live comparison with isolated output before adoption. If evidence is insufficient, retain the existing acquisition path and record the unresolved experiment. Do not run production full pulls or rewrite production ledgers to obtain benchmarks.
 

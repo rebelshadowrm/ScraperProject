@@ -3,7 +3,7 @@ name: scraper-live-parity
 description: Compare ScraperProject HTTP and browser acquisition on bounded live provider samples before changing rendering, filters, layout, or season defaults. Use after offline provider parity passes; not for production seasonal sweeps.
 ---
 
-Read PROVIDER_UPGRADE_VALIDATION.md and the affected provider's acquisition rules first. An offline fixture pass does not establish that live HTML contains browser-rendered fields or that different server filters return equivalent coverage.
+Read the frozen replay scenarios and the affected provider's acquisition rules first; private historical validation reports are optional local context. An offline fixture pass does not establish that live HTML contains browser-rendered fields or that different server filters return equivalent coverage.
 
 Choose representative events and state/site filters for the specific proposed change, with a finite request/navigation count and time budget. Include the changed layout or host family, multiple divisions/venues when relevant, and a real empty state if available. Use temporary output, no production ledger/workbook writes, and preserve cookies, CSRF tokens, browser-observed season parameters, and source timestamps in protected local captures. Do not publish credentials in fixtures or reports.
 

@@ -15,6 +15,7 @@ class TargetRefreshTests(unittest.TestCase):
             def extract_event_details(self, url, driver):
                 Adapter.calls += 1
                 return {'Tournament-name': 'Synthetic event'}
+        (ROOT / 'Tests').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=ROOT / 'Tests') as directory:
             root = Path(directory)
             manifest = root / 'targets.json'

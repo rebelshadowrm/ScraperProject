@@ -154,6 +154,7 @@ class SoftballDetailCycleTests(unittest.TestCase):
             self.assertEqual(replay.requests,0)
 
     def test_cycle_reports_source_exclusions_and_restricts_output(self):
+        (ROOT / 'Tests').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=ROOT/'Tests') as root:
             root=Path(root)
             with patch('scrapers.fasa_scraper.FASAScraper.extract_event_details',side_effect=SourceEventOutOfScope('Cancelled by source')):
@@ -167,6 +168,7 @@ class SoftballDetailCycleTests(unittest.TestCase):
 
     def test_queue_continues_after_error_and_timeout_without_retrying(self):
         for first in [RuntimeError('launch failed'),dict(exit_code=124,timed_out=True)]:
+            (ROOT / 'Tests').mkdir(exist_ok=True)
             with tempfile.TemporaryDirectory(dir=ROOT/'Tests') as root:
                 with patch('scripts.softball_cycle_queue.run_bounded',side_effect=[first,dict(exit_code=0,timed_out=False)]) as run:
                     result=queue_main(['--providers','fasa','usfa','fasa','--run-dir',root,'--workers','1','--timeout','5'])

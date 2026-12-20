@@ -74,6 +74,7 @@ class ReprocessingTests(unittest.TestCase):
         raw=json.loads(fixture.read_text(encoding='utf-8'))
         identity=raw['header']['_key'];key='USASoftballScraper|softball|'+identity
         raw['info']['eventInfo'].update(starts='2099-10-24',ends='2099-10-25')
+        (ROOT / 'Tests').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=ROOT/'Tests') as temporary:
             root=Path(temporary);captures=root/'captures';captures.mkdir()
             (captures/'event.json').write_text(json.dumps(raw),encoding='utf-8')

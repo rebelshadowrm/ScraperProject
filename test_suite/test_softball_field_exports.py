@@ -54,6 +54,7 @@ class SoftballFieldExportTests(unittest.TestCase):
         from unittest.mock import Mock
         from scripts.recover_softball_fields import ROOT, recover
         from test_suite.test_independent_delivery import response, committed
+        (ROOT / 'Tests').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=ROOT / 'Tests') as temp:
             root = Path(temp)
             key = 'PGSoftballScraper|softball|42'

@@ -2,8 +2,8 @@
 
 Both providers have national runner strategies. Top Gun Sports (`topgun_sports`,
 TopGunFastpitchScraper) is separate from Tagup/Top Gun Events (`topgun_events`,
-TopGunEventsScraper). Both require an enabled integration and a local
-record of written acquisition and redistribution permission.
+TopGunEventsScraper). The application has only an integration enable/disable
+switch; it does not manage provider grants or business approvals.
 
 ## Integration settings
 
@@ -23,15 +23,16 @@ Each provider has a single boolean setting:
 ```
 
 Missing entries default to disabled. The distributed example disables both.
-Set `SCRAPER_NCS_FASTPITCH_PERMISSION_FILE` or
-`SCRAPER_TOPGUN_FASTPITCH_PERMISSION_FILE` in the task account environment
-to the corresponding permission record outside the repository. Missing,
-unreadable or blank records block acquisition before requests or browser
-startup. The operator must confirm the actual scope of each grant.
+There are no authorization declarations, grant references, permission files,
+temporary approvals or prompts. The old `SCRAPER_NCS_FASTPITCH_PERMISSION_FILE`
+and `SCRAPER_TOPGUN_FASTPITCH_PERMISSION_FILE` variables are ignored. Existing
+authorization objects in older JSON files are ignored as well. Configuration is
+read during operation, so integrations can be disabled without clearing state.
+Enabling collection expresses configuration only, not a conclusion about policy.
 
 Run `.venv/Scripts/python.exe scripts/check_softball_access.py` to inspect settings
-without network calls. Local outcomes include `locally_disabled`,
-`permission_required` and `configuration_invalid`. Ready providers report `operator_enabled` without a
+without network calls. Local outcomes are `locally_disabled` and
+`configuration_invalid`; enabled providers report `operator_enabled` without a
 live-access claim. Actual HTTP 401/403 failures remain separately reported. No
 login/API credential is introduced. Source failure never acknowledges delivery.
 

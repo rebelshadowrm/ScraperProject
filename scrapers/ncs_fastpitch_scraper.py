@@ -47,7 +47,7 @@ class NCSFastpitchScraper(NCSScraper):
 
     @staticmethod
     def require_permission():
-        """Require an enabled integration and a local permission record."""
+        """Compatibility hook: checks only the integration enable switch."""
         from common.softball_access import require_access
         return require_access('ncs_fastpitch')
 

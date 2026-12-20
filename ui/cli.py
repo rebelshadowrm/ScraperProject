@@ -712,7 +712,7 @@ def run_cli(argv=None):
     parser = argparse.ArgumentParser(description="Pull baseball tournaments with recoverable exports.")
     parser.add_argument("--all", action="store_true", help="Run every provider without scraper/location menus")
     parser.add_argument("--sport", choices=("baseball", "softball", "all"), default="baseball",
-                        help="Sport selection for --all; softball providers require recorded source permission")
+                        help="Sport selection for --all. NCS and Top Gun softball use provider enable settings.")
     parser.add_argument("--repair-snapshot", help="Retry unfinished work in a finished snapshot from today")
     parser.add_argument("--test", action="store_true", help="Use isolated test state and output")
     parser.add_argument("--mode", choices=("incremental", "refresh", "snapshot"),

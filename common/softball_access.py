@@ -1,14 +1,10 @@
-"""Require both operator enablement and the provider-specific permission record."""
+"""Provider enable/disable settings, independent of website access and policy."""
 import json
 import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PERMISSION_FILES = {
-    'ncs_fastpitch': 'SCRAPER_NCS_FASTPITCH_PERMISSION_FILE',
-    'topgun_sports': 'SCRAPER_TOPGUN_FASTPITCH_PERMISSION_FILE',
-}
-PROVIDERS = tuple(PERMISSION_FILES)
+PROVIDERS = ('ncs_fastpitch', 'topgun_sports')
 
 
 class ProviderAccessError(RuntimeError):
@@ -18,7 +14,11 @@ class ProviderAccessError(RuntimeError):
 
 
 def require_access(provider):
-    """Fail closed before network access. Never expose the record in logs."""
+    """Check the integration switch; do not manage business authorization.
+
+    Keep the existing config path for compatibility. Permission-file environment
+    variables and old authorization objects are no longer read or required.
+    """
     path = Path(os.environ.get('SCRAPER_PROVIDER_CONFIG') or ROOT / 'provider-access.local.json')
     try:
         config = json.loads(path.read_text(encoding='utf-8-sig')) if path.exists() else {}
@@ -30,20 +30,11 @@ def require_access(provider):
                 raise ValueError('Provider enabled must be boolean')
             if not settings['enabled']:
                 raise ProviderAccessError('locally_disabled', f'{provider}: disabled in operator provider configuration; no HTTP attempted')
-            variable = PERMISSION_FILES.get(provider)
-            record = os.environ.get(variable) if variable else None
-            try:
-                present = record and Path(record).is_file() and Path(record).read_text(encoding="utf-8-sig").strip()
-            except (OSError, ValueError):
-                present = False
-            if not present:
-                raise ProviderAccessError('permission_required',
-                    f'{provider}: written acquisition and redistribution permission record required '
-                    f'via {variable}. No HTTP attempted.')
             return {'enabled': True}
     except ProviderAccessError:
         raise
     except (OSError, ValueError, TypeError) as exc:
         raise ProviderAccessError('configuration_invalid', f'{provider}: invalid provider access configuration ({type(exc).__name__}); no HTTP attempted') from exc
     raise ProviderAccessError('locally_disabled', f'{provider}: integration disabled by default; no HTTP attempted. '
-        f'Set providers.{provider}.enabled in {path.name} (or SCRAPER_PROVIDER_CONFIG).')
+        f'Set providers.{provider}.enabled in {path.name} (or SCRAPER_PROVIDER_CONFIG). '
+        'Website policy concerns are documented separately; no permission file or authorization declaration is required by this application.')

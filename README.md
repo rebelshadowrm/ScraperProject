@@ -57,7 +57,7 @@ Removed records and changed fields return a nonzero status for source-backed rev
 
 Website synchronization owns separate revision queues and acknowledgements in
 `Delivery/`. Excel receipts apply only to Excel. National softball coverage
-is partial. Check provider settings, permission and run manifests before use.
+is partial. Check provider settings and run manifests before use.
 See [NCS and Top Gun operations](.agents/skills/scraper-softball-fields/references/ncs-topgun-operation.md)
 and [project procedures](.agents/skills).
 

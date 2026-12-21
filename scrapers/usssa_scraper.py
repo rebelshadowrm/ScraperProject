@@ -456,6 +456,16 @@ class USSSAScraper(BaseScraper):
 
                 soup = BeautifulSoup(driver.page_source, 'html.parser')
 
+                # Capture the event redirect before navigating to other tabs.
+                # Search pages and external redirects are not event identities.
+                event_page = url
+                landed = getattr(driver, "current_url", None)
+                if isinstance(landed, str):
+                    target = urlparse(landed)
+                    if (target.scheme in ("http", "https") and target.hostname == urlparse(url).hostname
+                            and re.fullmatch(r"/event/[^/]+/?", target.path)):
+                        event_page = landed
+
                 # Extract competition levels & guaranteed games
                 competition_levels, guaranteed_games = self._extract_competition_levels_and_gg(driver, soup, VALID_LEVELS)
 
@@ -571,7 +581,7 @@ class USSSAScraper(BaseScraper):
                     "Contact-name": contact_name,
                     "Phone-number": phone_number,
                     "Email": email,
-                    "Website-url": url,
+                    "Website-url": event_page,
                     "More-information-and-additional-tournament-locations": ""
                 }
 

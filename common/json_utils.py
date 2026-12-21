@@ -60,7 +60,7 @@ def default_event_entry(
         "last_seen_at": now,        # last time it appeared during link collection
         "processed_at": "",         # when processed was set True
         "event_data": None,         # durable payload for replay and snapshots
-        "export_status": "",       # pending, exported, expired
+        "export_status": "",       # pending, exported, duplicate, expired, filtered
         "export_file": "",         # replay to the original destination
 
         # attempts + failures (event detail extraction attempts)

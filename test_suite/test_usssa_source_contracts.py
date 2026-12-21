@@ -30,10 +30,11 @@ class USSSASourceContracts(unittest.TestCase):
 
     def test_real_extraction_uses_published_cross_year_dates(self):
         html = '<div class="event-list"><h3 class="_heading">New Year’s Bash</h3><div class="_value">Dec 28 - Jan 03 2027</div></div>' + str(self.schema())
-        driver = MagicMock(page_source=html)
+        driver = MagicMock(page_source=html, current_url="https://inbaseball.usssa.com/event/new-years-bash/")
         driver.find_element.return_value.text = "8U-14U"
         with patch.object(module, "WebDriverWait", return_value=MagicMock()), patch.object(self.scraper, "_extract_competition_levels_and_gg", return_value=([], "")):
-            row = self.scraper.extract_event_details("https://inbaseball.usssa.com/event/new-years-bash/", driver)
+            row = self.scraper.extract_event_details("https://inbaseball.usssa.com/event/old-slug/", driver)
+        self.assertEqual(row["Website-url"], driver.current_url)
         self.assertEqual((row["Start-date"], row["End-date"]), ("12/28/2026", "01/03/2027"))
         self.assertTrue(validate_event_data(dict(row))[0])
 

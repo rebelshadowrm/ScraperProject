@@ -132,6 +132,7 @@ def _normalize_age_group_token(raw: str) -> str:
 
 class TopGunScraper(BaseScraper):
     SCRAPER_NAME = "TopGun"
+    SHARED_EVENT_PAGE = True  # Public filter links omit the unique TournamentID.
     BATCH_DELAY_SECONDS = 0
     REQUIRES_DRIVER = False
     SUPPORTS_ALL_LOCATIONS = True

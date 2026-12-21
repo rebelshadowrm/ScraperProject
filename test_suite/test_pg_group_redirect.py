@@ -38,6 +38,15 @@ class GroupRedirectFields(unittest.TestCase):
             self.scraper.extract_event_details('https://www.perfectgame.org/Schedule/GroupedEvents.aspx?gid=1', driver)
         self.assertTrue(parse.call_args.kwargs['group_context'])
 
+    def test_http_redirect_preserves_event_url_without_reading_stale_browser(self):
+        public = 'https://www.perfectgame.org/Events/Default.aspx?event=123'
+        response = type('Response', (), {'status_code': 200, 'text': self.html, 'url': public})()
+        with patch.object(self.scraper._http, 'get', return_value=response), \
+                patch.object(self.scraper, '_parse_single_event_page', return_value=self.before) as parse:
+            self.scraper.extract_event_details('https://www.perfectgame.org/Schedule/GroupedEvents.aspx?gid=2', object())
+        self.assertEqual(parse.call_args.args[1], public)
+        self.assertTrue(parse.call_args.kwargs['group_context'])
+
 
 if __name__ == '__main__':
     unittest.main()

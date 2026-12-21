@@ -462,6 +462,15 @@ class PGScraper(BaseScraper):
             html = resp.text or ""
             if not html.strip():
                 return None
+            # Group pages can redirect to the same single-event page under
+            # several group IDs. Keep the destination with this response.
+            final = getattr(resp, "url", None)
+            if isinstance(final, str):
+                parsed = urlparse(final)
+                if (parsed.hostname in {"www.perfectgame.org", "perfectgame.org"}
+                        and parsed.path == "/Events/Default.aspx"
+                        and parse_qs(parsed.query).get("event")):
+                    self._resolved_event_url = final
             return BeautifulSoup(html, "html.parser")
         except Exception as e:
             logger.warning(f"[requests] Failed to fetch URL: {url} ({e})")
@@ -1030,10 +1039,13 @@ class PGScraper(BaseScraper):
         while attempts < max_retries:
             attempts += 1
             try:
+                self._resolved_event_url = None
                 soup = self._get_soup(driver, url, kwargs.get("wait_time", 30))
 
                 # Avoid touching driver.current_url for request-fetched grouped pages (or dead sessions)
-                if driver is not None and ("groupedevents.aspx" not in url.lower() or getattr(self, "_last_soup_used_browser", False)):
+                if self._resolved_event_url:
+                    url = self._resolved_event_url
+                elif driver is not None and ("groupedevents.aspx" not in url.lower() or getattr(self, "_last_soup_used_browser", False)):
                     try:
                         final_url = driver.current_url.rstrip('/.')
                         if final_url != url:

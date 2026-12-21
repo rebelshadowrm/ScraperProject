@@ -7,6 +7,7 @@ import time
 from datetime import datetime, timezone
 from collections import defaultdict
 
+from common.baseball_export_identity import BaseballExportIndex
 from common.driver_manager import cleanup_download_dir, is_driver_connection_error, restart_driver
 from common.excel_utils import append_rows_to_template, create_workbook_from_template
 from common.json_utils import add_or_update_failure, mark_processed, record_attempt, save_events, save_failed_events
@@ -35,6 +36,10 @@ def process_events_in_batches(
     total_written = 0
     options = pull_options or PullOptions()
     sport = scraper_sport(scraper)
+    export_index = None
+    if (sport == "baseball" and options.mode == "incremental"
+            and not getattr(scraper, "SHARED_EVENT_PAGE", False)):
+        export_index = BaseballExportIndex(scraper, events_data["events"])
 
     def failure(key, url, reason):
         add_or_update_failure(failed_data, name=key, url=url, location=selected_location, reason=reason)
@@ -170,12 +175,20 @@ def process_events_in_batches(
                         entry["acquired_discovery_revision"] = entry.get("observed_discovery_revision")
                         expired.append(key)  # resolve earlier extraction failures after staging
                         break
+                    entry.pop("duplicate_of", None)
                     if not options.includes(payload):
                         future = is_future_event(payload)
                         metrics["non_future_skipped" if not future else "date_scope_skipped"] += 1
                         entry["export_status"] = "expired" if not future else "filtered"
                         mark_processed(events_data, key=key)
                         expired.append(key)
+                    elif export_index and (owner := export_index.claim(key, payload)):
+                        # A redirect is visible only after extraction. Keep both
+                        # source records but only the owner stages an Excel row.
+                        entry.update(export_status="duplicate", duplicate_of=owner, export_error="")
+                        mark_processed(events_data, key=key)
+                        expired.append(key)
+                        logger.info("Skipped duplicate baseball export %s (original %s)", key, owner)
                     else:
                         entry.update(export_status="pending", export_file=os.path.abspath(output_file),
                                      export_location=selected_location,

@@ -11,6 +11,8 @@ from datetime import datetime
 from pathlib import Path
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if __name__ == "__main__":
+    os.chdir(PROJECT_ROOT)
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
@@ -765,4 +767,4 @@ def run_cli(argv=None):
 
 
 if __name__ == "__main__":
-    run_cli()
+    raise SystemExit(run_cli())

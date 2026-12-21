@@ -21,6 +21,16 @@ class DailyTests(unittest.TestCase):
             self.assertEqual(daily.main(["--dry-run"]), 0)
         plan = json.loads(output.getvalue())
         self.assertIn("--all", plan["acquisition"])
+        self.assertIn("snapshot", plan["acquisition"])
+        self.assertEqual(set(plan["destination_commands"]), {"baseball_connected", "softball_connected"})
+        self.assertEqual(plan["network_requests"], 0)
+
+    def test_softball_dry_run_uses_the_national_runner_and_its_own_outbox(self):
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(daily.main(["--sport", "softball", "--dry-run"]), 0)
+        plan = json.loads(output.getvalue())
+        self.assertIn("acquire_softball_national.py", " ".join(plan["acquisition"]))
+        self.assertEqual(list(plan["destination_commands"]), ["softball_connected"])
         self.assertNotIn("--interactive-fallback", plan["acquisition"])
         self.assertEqual(plan["network_requests"], 0)
         self.assertEqual(plan["timezone"], "America/Chicago")
@@ -53,7 +63,7 @@ class DailyTests(unittest.TestCase):
                 calls.append(command)
                 return {"exit_code": 124 if len(calls) == 1 else 1, "timed_out": len(calls) == 1}
             with patch.object(daily, "run_bounded", side_effect=bounded), contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(daily.main([]), 1)
+                self.assertEqual(daily.main(["--sport", "all"]), 1)
             self.assertEqual(len(calls), 3)
             self.assertIn("--destination", calls[1])
             self.assertIn("softball_connected", calls[2])
@@ -84,7 +94,7 @@ class DailyTests(unittest.TestCase):
                 commands.append(command)
                 return {"exit_code": 1, "timed_out": False}
             with patch.object(daily, "run_bounded", side_effect=bounded), contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(daily.main([]), 1)
+                self.assertEqual(daily.main(["--sport", "all"]), 1)
             self.assertIn("--repair-snapshot", commands[0])
             self.assertIn(str(manifest), commands[0])
             self.assertEqual(json.loads(manifest.read_text())["status"], "interrupted")
@@ -98,9 +108,53 @@ class DailyTests(unittest.TestCase):
             save_json_atomic({"run_id": "old", "local_date": str(before), "mode": "snapshot", "sport": "all"}, root / "Delivery/daily.json")
             with patch.object(daily, "run_bounded", return_value={"exit_code": 0, "timed_out": False}) as bounded, \
                     contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(daily.main([]), 0)
+                self.assertEqual(daily.main(["--sport", "all"]), 0)
             self.assertIn("--all", bounded.call_args_list[0].args[0])
             self.assertEqual(json.loads((root / "Delivery/daily.json").read_text())["missed_days"], 2)
+
+    def test_softball_failure_still_retries_only_softball_with_persistent_state(self):
+        from common.delivery import DeliveryStore
+        from test_suite.test_independent_delivery import entry
+        with tempfile.TemporaryDirectory() as temporary, patch.object(daily, "ROOT", Path(temporary)):
+            source=Path(temporary)/'Delivery/softball/events.json';source.parent.mkdir(parents=True)
+            data={'events':{'USASoftballScraper|softball|42':entry('softball',provider='USASoftballScraper')}}
+            source.write_text(json.dumps(data),encoding='utf-8')
+            store=DeliveryStore(source.parent/'website.sqlite3');store.ingest(data);store.close()
+            calls = []
+            def bounded(command, **kwargs):
+                calls.append(command)
+                return {"exit_code": 1 if len(calls) == 1 else 0, "timed_out": False}
+            with patch.object(daily, "run_bounded", side_effect=bounded), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(daily.main(["--sport", "softball"]), 1)
+            self.assertEqual(len(calls), 2)
+            self.assertIn("softball_connected", calls[1])
+            self.assertNotIn("baseball_connected", " ".join(calls[0] + calls[1]))
+            self.assertIn(str(Path(temporary) / "Delivery/softball/events.json"), calls[1])
+            report = json.loads((Path(temporary) / "Delivery/daily.json").read_text())
+            self.assertEqual(report["delivery"]["exit_code"], 0)
+            self.assertEqual(report["status"], "partial")
+            operations=json.loads(Path(report['provider_operations']).read_text(encoding='utf-8'))
+            self.assertEqual(operations['providers']['usa_softball']['stored'],1)
+            self.assertEqual(operations['providers']['usa_softball']['delivery']['pending'],1)
+            self.assertIsNone(operations['providers']['ncs_fastpitch']['source_inventory'])
+
+    def test_timed_out_national_scope_remains_interrupted_and_retains_accepted_count(self):
+        from common.storage import save_json_atomic
+        with tempfile.TemporaryDirectory() as temporary, patch.object(daily, "ROOT", Path(temporary)):
+            def bounded(command, **kwargs):
+                if "--run-dir" in command:
+                    path = Path(command[command.index("--run-dir") + 1]) / "acquisition.json"
+                    save_json_atomic({"status": "running", "accepted": 7, "providers": {
+                        "source": {"status": "running", "states": {"TX": {"status": "running"}}}}}, path)
+                    return {"exit_code": 124, "timed_out": True}
+                return {"exit_code": 0, "timed_out": False}
+            with patch.object(daily, "run_bounded", side_effect=bounded), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(daily.main(["--sport", "softball"]), 1)
+            report = json.loads((Path(temporary) / "Delivery/daily.json").read_text())
+            source = json.loads(Path(report["national_manifest"]).read_text())
+            self.assertEqual(source["status"], "interrupted")
+            self.assertEqual(source["accepted"], 7)
+            self.assertEqual(source["providers"]["source"]["states"]["TX"]["status"], "interrupted")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "description": "Bounded real-source samples for site-test preparation; partial coverage remains explicit. Update dates and occurrence seeds from observed source listings when needed.",
+  "providers": {
+    "usa_fastpitch": {"search_state": "CO", "search_period": "d|3|2027"},
+    "usa_softball": {"search_state": "OK", "search_period": "d|10|2026"},
+    "nsa_fastpitch": {"search_state": "IN", "search_period": "d|11|2026"},
+    "alliance_fastpitch": {},
+    "topgun_sports": {"listing_url": "https://topgunstats.com/tournaments?state=NC&sport=2"},
+    "fasa": {"filters": {"state": "TX", "on_date": "2026-10-24"}},
+    "usfa": {"listing_url": "https://usfaevents.com/eventlist.aspx?tid=USFAOK&tab=3&sub=1&stid=USFAOK&show=F"},
+    "usssa_fastpitch": {"event_urls": ["https://txfastpitch.usssa.com/event/c-classhalloween-spook-outmvp/"]},
+    "triplecrown_fastpitch": {},
+    "topgun_events": {},
+    "pg_softball": {"event_urls": ["https://www.perfectgame.org/Events/Default.aspx?event=120656", "https://www.perfectgame.org/Events/Default.aspx?event=120657"]},
+    "pgf": {},
+    "ncs_fastpitch": {"listing_url": "https://www.playncs.com/fastpitch/Events?countryState=US-TX", "browser": true}
+  }
+}

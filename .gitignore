@@ -20,6 +20,10 @@ failed_events.json
 scheduler_history.json
 Delivery/
 delivery.local.json
+daily.local.json
+# Internal creation notes, audits and operational evidence. Reusable agent
+# workflows and test references belong under .agents/skills/ or test_suite/.
+/.private/
 geckodriver.exe
 *.bak
 *.lock

@@ -4,8 +4,22 @@ import json
 import os
 import shutil
 import tempfile
+import time
 from contextlib import contextmanager
 from pathlib import Path
+
+
+def _replace(source, destination):
+    # Windows readers/antivirus can briefly deny rename even while our writer
+    # owns its ledger lock. Keep the atomic replace and bounded recovery; never
+    # delete the destination or retry an unrelated filesystem error.
+    for attempt in range(7):
+        try:
+            os.replace(source,destination)
+            return
+        except PermissionError as exc:
+            if getattr(exc,'winerror',None) not in (5,32,33) or attempt==6:raise
+            time.sleep(.02 * 2**attempt)
 
 
 @contextmanager
@@ -26,8 +40,8 @@ def atomic_output(destination, *, backup=True):
             shutil.copyfile(target, backup_staged)
             with open(backup_staged, "r+b") as handle:
                 os.fsync(handle.fileno())
-            os.replace(backup_staged, str(target) + ".bak")
-        os.replace(staged, target)
+            _replace(backup_staged, str(target) + ".bak")
+        _replace(staged, target)
     finally:
         for temporary in (staged, backup_staged):
             if temporary and os.path.exists(temporary):
